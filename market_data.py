@@ -17,6 +17,23 @@ data_client = StockHistoricalDataClient(
     secret_key
 )
 
+def get_stock_data(symbols, start_date, end_date, timeframe, feed):
+    request = StockBarsRequest(
+        symbol_or_symbols=symbols,
+        start=start_date,
+        end=end_date,
+        timeframe=timeframe,
+        feed=feed
+
+    )
+
+    bars = data_client.get_stock_bars(request)
+
+    df = bars.df
+
+    return df
+
+"""
 # example: stock request for Apple stock from Jan 1, 2026 to June 1, 2026
 request = StockBarsRequest(
     symbol_or_symbols=["AAPL"],
@@ -38,7 +55,7 @@ df.info()
 #turns latest AAPL stock data into a CSV file for convenience
 df.to_csv("aapl_historical.csv")
 
-"""  
+
 Example output:
                                    open    high      low    close     volume  trade_count        vwap
 symbol timestamp                                                                                       

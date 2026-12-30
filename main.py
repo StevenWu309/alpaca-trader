@@ -10,6 +10,7 @@ from alpaca.data.enums import DataFeed
 #across files
 from market_data import get_stock_data
 from data_processing import validate_data, transform_data
+from feature_engineering import add_features
 
 client = TradingClient(
     API_KEY,
@@ -42,3 +43,8 @@ for check, result in report.items():
     print(f"{check}: {result}")
 
 print(big_tech)
+
+featured_data = add_features(big_tech)
+print(featured_data.tail(10).to_string(index=False))
+
+print(featured_data.isna().sum())

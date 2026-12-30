@@ -29,7 +29,7 @@ print(account)
 #first pull for ETL pipeline
 big_tech = get_stock_data(
     ["NVDA", "AAPL", "GOOGL"],
-    datetime(2025, 1, 1, tzinfo=timezone.utc),
+    datetime(2020, 1, 1, tzinfo=timezone.utc),
     datetime(2026, 1, 1, tzinfo=timezone.utc),
     TimeFrame.Day,
     DataFeed.SIP

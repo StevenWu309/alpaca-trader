@@ -40,3 +40,5 @@ report = validate_data(big_tech)
 
 for check, result in report.items():
     print(f"{check}: {result}")
+
+print(big_tech)

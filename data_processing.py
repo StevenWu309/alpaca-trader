@@ -1,3 +1,5 @@
+import pandas as pd
+
 def validate_data(df):
     """
     Validates a market data DataFrame for:
@@ -57,3 +59,39 @@ def validate_data(df):
     summary_dict["negative_trade_count"] = negative_trade_count.sum()
 
     return summary_dict
+
+
+def transform_data(df):
+    """
+    Transforms raw market data into a standardized DataFrame.
+
+    Returns:
+        pd.DataFrame: Cleaned and standardized market data.
+    """
+
+    # Preserve original dataset
+    clean_df = df.copy()
+
+    # Flatten MultiIndex if necessary
+    if not {"symbol", "timestamp"}.issubset(clean_df.columns):
+        clean_df = clean_df.reset_index()
+
+    # Standardize timestamps to UTC
+    clean_df["timestamp"] = pd.to_datetime(
+        clean_df["timestamp"], utc=True
+    )
+
+    # Standardize data types where safe
+    for col in ["volume", "trade_count"]:
+        if clean_df[col].notna().all() and (clean_df[col] % 1 == 0).all():
+            clean_df[col] = clean_df[col].astype("int64")
+
+    # Sort observations chronologically within each company
+    clean_df = clean_df.sort_values(
+        by=["symbol", "timestamp"]
+    )
+
+    # Reset row index
+    clean_df = clean_df.reset_index(drop=True)
+
+    return clean_df

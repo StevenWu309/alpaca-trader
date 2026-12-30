@@ -9,7 +9,7 @@ from alpaca.data.enums import DataFeed
 
 #across files
 from market_data import get_stock_data
-from data_processing import validate_data
+from data_processing import validate_data, transform_data
 
 client = TradingClient(
     API_KEY,
@@ -34,7 +34,9 @@ big_tech = get_stock_data(
     DataFeed.SIP
 )
 
+big_tech = transform_data(big_tech)
+
 report = validate_data(big_tech)
-print('Summary Table: \n')
+
 for check, result in report.items():
     print(f"{check}: {result}")

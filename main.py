@@ -1,22 +1,25 @@
-import os
-from dotenv import load_dotenv
+from config import API_KEY, SECRET_KEY
+
+from datetime import datetime, timezone
+
+#alpaca
 from alpaca.trading.client import TradingClient
-from market_data.py import get_stock_data
+from alpaca.data.timeframe import TimeFrame
+from alpaca.data.enums import DataFeed
 
-load_dotenv()
-
-api_key = os.getenv("ALPACA_API_KEY")
-secret_key = os.getenv("ALPACA_SECRET_KEY")
-
-if not api_key or not secret_key:
-    raise ValueError("Missing Alpaca API credentials")
+#across files
+from market_data import get_stock_data
 
 client = TradingClient(
-    api_key,
-    secret_key,
+    API_KEY,
+    SECRET_KEY,
     paper=True
 )
 
 account = client.get_account()
 
 print(account)
+
+#testing my function
+df = get_stock_data(["NVDA"], datetime(2026, 1, 1, tzinfo=timezone.utc), datetime(2026, 12, 1, tzinfo=timezone.utc), TimeFrame.Week, DataFeed.SIP)
+print(df.reset_index().to_string(index=False))

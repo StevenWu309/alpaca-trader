@@ -96,3 +96,64 @@ def add_targets(df):
     )
 
     return target_df
+
+def add_market_features(df, market_df):
+    """
+    Adds broad market context and relative performance
+    features using historical SPY data.
+    """
+
+    featured_df = df.copy()
+
+    # Reuse our existing feature engineering function
+    market_df = add_features(market_df)
+
+    # Select relevant market features
+    market_columns = [
+        "timestamp",
+        "return_1d",
+        "return_5d",
+        "return_20d",
+        "return_60d",
+        "volatility_20d",
+        "sma_distance_20"
+    ]
+
+    market_df = market_df[market_columns].copy()
+
+    # Rename market features to avoid column conflicts
+    market_df = market_df.rename(columns={
+        col: f"market_{col}"
+        for col in market_columns
+        if col != "timestamp"
+    })
+
+    # Merge market data with individual stock data
+    featured_df = featured_df.merge(
+        market_df,
+        on="timestamp",
+        how="left",
+        validate="many_to_one",
+        indicator=True
+    )
+
+    # Make sure every stock observation has a matching market bar
+    if (featured_df["_merge"] != "both").any():
+        raise ValueError("Missing matching SPY observations")
+
+    featured_df = featured_df.drop(columns="_merge")
+
+    # Calculate excess returns
+    periods = [1, 5, 20, 60]
+
+    for period in periods:
+        featured_df[f"excess_return_{period}d"] = (
+            featured_df[f"return_{period}d"]
+            - featured_df[f"market_return_{period}d"]
+        )
+
+    featured_df = featured_df.sort_values(
+        ["symbol", "timestamp"]
+    ).reset_index(drop=True)
+
+    return featured_df

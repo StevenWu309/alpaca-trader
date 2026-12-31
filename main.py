@@ -11,7 +11,6 @@ from alpaca.data.enums import DataFeed
 from config import API_KEY, SECRET_KEY
 from market_data import get_stock_data
 from data_processing import validate_data, transform_data
-from feature_engineering import add_features, add_targets
 from universe import get_stock_universe, sample_universe
 from modeling import (
     train_baseline,
@@ -24,6 +23,13 @@ from modeling import (
     FEATURE_COLUMNS,
     TARGET_COLUMN
 )
+
+from feature_engineering import (
+    add_features,
+    add_targets,
+    add_market_features
+    )
+
 
 # 1. Initialize paper trading client
 client = TradingClient(
@@ -79,7 +85,29 @@ if any(report.values()):
     raise ValueError(f"Market data failed validation: {report}")
 
 #7 feature engineering
+
+# Retrieve market benchmark data
+spy_data = get_stock_data(
+    ["SPY"],
+    datetime(2020, 1, 1, tzinfo=timezone.utc),
+    datetime(2026, 1, 1, tzinfo=timezone.utc),
+    TimeFrame.Day,
+    DataFeed.SIP
+)
+
+spy_data = transform_data(spy_data)
+
+spy_report = validate_data(spy_data)
+
+if any(spy_report.values()):
+    raise ValueError(f"SPY data failed validation: {spy_report}")
+
 featured_data = add_features(market_data)
+
+featured_data = add_market_features(
+    featured_data,
+    spy_data
+)
 
 print("\nFeatured dataset shape:", featured_data.shape)
 
@@ -175,3 +203,19 @@ diagnostics = pd.DataFrame(diagnostic_results)
 
 print("\nModel Diagnostics:")
 print(diagnostics.round(4).to_string(index=False))
+
+# Retrieve market benchmark data
+spy_data = get_stock_data(
+    ["SPY"],
+    datetime(2020, 1, 1, tzinfo=timezone.utc),
+    datetime(2026, 1, 1, tzinfo=timezone.utc),
+    TimeFrame.Day,
+    DataFeed.SIP
+)
+
+spy_data = transform_data(spy_data)
+
+spy_report = validate_data(spy_data)
+
+if any(spy_report.values()):
+    raise ValueError(f"SPY data failed validation: {spy_report}")

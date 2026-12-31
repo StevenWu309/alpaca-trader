@@ -127,6 +127,9 @@ def evaluate_model(model, df):
 
     return results
 
+# Increasing model complexity from logistic regression to XGBoost and a neural network
+# DID NOT materially improve next-day stock direction prediction using our initial set of technical indicators.
+
 def train_logistic_regression(train_df):
     """
     Trains a standardized logistic regression classifier.

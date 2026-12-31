@@ -142,3 +142,36 @@ for name, model in models.items():
 
     for metric, value in results.items():
         print(f"{metric}: {value}")
+
+
+# 13. Diagnose model generalization
+
+diagnostic_results = []
+
+for name, model in models.items():
+
+    train_results = evaluate_model(model, train_df)
+    val_results = evaluate_model(model, val_df)
+
+    diagnostic_results.append({
+        "model": name,
+
+        "train_accuracy": train_results["accuracy"],
+        "val_accuracy": val_results["accuracy"],
+
+        "train_auc": train_results["roc_auc"],
+        "val_auc": val_results["roc_auc"],
+
+        "auc_gap": (
+            train_results["roc_auc"]
+            - val_results["roc_auc"]
+        ),
+
+        "train_log_loss": train_results["log_loss"],
+        "val_log_loss": val_results["log_loss"]
+    })
+
+diagnostics = pd.DataFrame(diagnostic_results)
+
+print("\nModel Diagnostics:")
+print(diagnostics.round(4).to_string(index=False))

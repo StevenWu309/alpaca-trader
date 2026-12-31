@@ -1,3 +1,5 @@
+import pandas as pd
+
 from datetime import datetime, timezone
 
 # Alpaca
@@ -12,10 +14,13 @@ from data_processing import validate_data, transform_data
 from feature_engineering import add_features, add_targets
 from universe import get_stock_universe, sample_universe
 from modeling import (
+    train_baseline,
+    train_logistic_regression,
+    train_xgboost,
+    train_neural_network,
+    evaluate_model,
     prepare_model_data,
     chronological_split,
-    train_baseline,
-    evaluate_model,
     FEATURE_COLUMNS,
     TARGET_COLUMN
 )
@@ -116,13 +121,24 @@ print("Training:", train_df.shape)
 print("Validation:", val_df.shape)
 print("Testing:", test_df.shape)
 
-# 11. Train baseline classifier
-baseline_model = train_baseline(train_df)
+# 11. Train classification models
+models = {
+    "Baseline": train_baseline(train_df),
+    "Logistic Regression": train_logistic_regression(train_df),
+    "XGBoost": train_xgboost(train_df),
+    "Neural Network": train_neural_network(train_df)
+}
 
-# 12. Evaluate baseline classifier
-baseline_results = evaluate_model(baseline_model, val_df)
 
-print("\nBaseline Validation Results:")
+# 12. Evaluate all models on validation data
+all_results = {}
 
-for metric, value in baseline_results.items():
-    print(f"{metric}: {value}")
+for name, model in models.items():
+
+    results = evaluate_model(model, val_df)
+    all_results[name] = results
+
+    print(f"\n{name} Validation Results:")
+
+    for metric, value in results.items():
+        print(f"{metric}: {value}")

@@ -7,8 +7,18 @@ from sklearn.metrics import (
     precision_score,
     recall_score,
     f1_score,
-    confusion_matrix
+    confusion_matrix,
+    roc_auc_score,
+    balanced_accuracy_score,
+    log_loss
 )
+
+from sklearn.linear_model import LogisticRegression
+from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import Pipeline
+from sklearn.neural_network import MLPClassifier
+
+from xgboost import XGBClassifier
 
 FEATURE_COLUMNS = [
     "return_1d",
@@ -93,26 +103,100 @@ def train_baseline(train_df):
 
 def evaluate_model(model, df):
     """
-    Evaluates a trained classification model
-    on a supplied dataset.
-
-    Returns:
-        dict: Classification performance metrics.
+    Evaluates classification predictions and probabilities.
     """
 
     X = df[FEATURE_COLUMNS]
-    y = df[TARGET_COLUMN]
+    y = df[TARGET_COLUMN].astype(int)
 
     predictions = model.predict(X)
+    probabilities = model.predict_proba(X)[:, 1]
 
     results = {}
 
     results["accuracy"] = accuracy_score(y, predictions)
+    results["balanced_accuracy"] = balanced_accuracy_score(y, predictions)
     results["precision"] = precision_score(y, predictions, zero_division=0)
     results["recall"] = recall_score(y, predictions, zero_division=0)
     results["f1"] = f1_score(y, predictions, zero_division=0)
+    results["roc_auc"] = roc_auc_score(y, probabilities)
+    results["log_loss"] = log_loss(y, probabilities, labels=[0, 1])
     results["confusion_matrix"] = confusion_matrix(
         y, predictions, labels=[0, 1]
     )
 
     return results
+
+def train_logistic_regression(train_df):
+    """
+    Trains a standardized logistic regression classifier.
+    """
+
+    X_train = train_df[FEATURE_COLUMNS]
+    y_train = train_df[TARGET_COLUMN].astype(int)
+
+    model = Pipeline([
+        ("scaler", StandardScaler()),
+        ("classifier", LogisticRegression(
+            C=1.0,
+            max_iter=1000,
+            random_state=42
+        ))
+    ])
+
+    model.fit(X_train, y_train)
+
+    return model
+
+def train_xgboost(train_df):
+    """
+    Trains an XGBoost binary classification model.
+    """
+
+    X_train = train_df[FEATURE_COLUMNS]
+    y_train = train_df[TARGET_COLUMN].astype(int)
+
+    model = XGBClassifier(
+        n_estimators=100,
+        max_depth=3,
+        learning_rate=0.05,
+        subsample=0.8,
+        colsample_bytree=0.8,
+        reg_alpha=0.1,
+        reg_lambda=1.0,
+        objective="binary:logistic",
+        eval_metric="logloss",
+        random_state=42
+    )
+
+    model.fit(X_train, y_train)
+
+    return model
+
+def train_neural_network(train_df):
+    """
+    Trains a feedforward neural network for
+    next-day stock direction classification.
+    """
+
+    X_train = train_df[FEATURE_COLUMNS]
+    y_train = train_df[TARGET_COLUMN].astype(int)
+
+    model = Pipeline([
+        ("scaler", StandardScaler()),
+        ("classifier", MLPClassifier(
+            hidden_layer_sizes=(32, 16),
+            activation="relu",
+            solver="adam",
+            alpha=0.001,
+            learning_rate_init=0.001,
+            batch_size=256,
+            max_iter=100,
+            early_stopping=False,
+            random_state=42
+        ))
+    ])
+
+    model.fit(X_train, y_train)
+
+    return model

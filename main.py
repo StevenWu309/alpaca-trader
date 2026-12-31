@@ -10,11 +10,12 @@ from config import API_KEY, SECRET_KEY
 from market_data import get_stock_data
 from data_processing import validate_data, transform_data
 from feature_engineering import add_features, add_targets
-from modeling import prepare_model_data
 from universe import get_stock_universe, sample_universe
 from modeling import (
     prepare_model_data,
     chronological_split,
+    train_baseline,
+    evaluate_model,
     FEATURE_COLUMNS,
     TARGET_COLUMN
 )
@@ -114,3 +115,14 @@ train_df, val_df, test_df = chronological_split(
 print("Training:", train_df.shape)
 print("Validation:", val_df.shape)
 print("Testing:", test_df.shape)
+
+# 11. Train baseline classifier
+baseline_model = train_baseline(train_df)
+
+# 12. Evaluate baseline classifier
+baseline_results = evaluate_model(baseline_model, val_df)
+
+print("\nBaseline Validation Results:")
+
+for metric, value in baseline_results.items():
+    print(f"{metric}: {value}")

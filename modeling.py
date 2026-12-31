@@ -1,6 +1,15 @@
 import pandas as pd
 import numpy as np
 
+from sklearn.dummy import DummyClassifier
+from sklearn.metrics import (
+    accuracy_score,
+    precision_score,
+    recall_score,
+    f1_score,
+    confusion_matrix
+)
+
 FEATURE_COLUMNS = [
     "return_1d",
     "return_5d",
@@ -66,3 +75,44 @@ def chronological_split(df, validation_start, test_start):
     ]
 
     return train_df, val_df, test_df
+
+def train_baseline(train_df):
+    """
+    Trains a majority-class baseline classifier
+    using the training dataset.
+    """
+
+    X_train = train_df[FEATURE_COLUMNS]
+    y_train = train_df[TARGET_COLUMN]
+
+    model = DummyClassifier(strategy="most_frequent")
+
+    model.fit(X_train, y_train)
+
+    return model
+
+def evaluate_model(model, df):
+    """
+    Evaluates a trained classification model
+    on a supplied dataset.
+
+    Returns:
+        dict: Classification performance metrics.
+    """
+
+    X = df[FEATURE_COLUMNS]
+    y = df[TARGET_COLUMN]
+
+    predictions = model.predict(X)
+
+    results = {}
+
+    results["accuracy"] = accuracy_score(y, predictions)
+    results["precision"] = precision_score(y, predictions, zero_division=0)
+    results["recall"] = recall_score(y, predictions, zero_division=0)
+    results["f1"] = f1_score(y, predictions, zero_division=0)
+    results["confusion_matrix"] = confusion_matrix(
+        y, predictions, labels=[0, 1]
+    )
+
+    return results

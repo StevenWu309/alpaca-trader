@@ -65,3 +65,28 @@ python -m unittest discover -s tests -v
 
 These tests use synthetic data and do not need Alpaca credentials or network
 access.
+
+## Expanding-window validation
+
+The `--validation walk-forward` option refits models on four expanding
+training windows, with validation in 2021, 2022, 2023, and 2024 respectively.
+Every training and validation label must be realized before the next boundary;
+2025 remains a holdout. The previous 2024-only experiment is still the default.
+
+```bash
+# Recommended first run: eight learned-model/baseline fits per year
+python main.py --validation walk-forward --models Baseline "Logistic Regression"
+
+# Compare V2 across all years and models
+python main.py --validation walk-forward --feature-set V2
+
+# All versions and models (64 fits, including fast dummy fits)
+python main.py --validation walk-forward
+```
+
+All versions within a fold use the shared eligible sample. The summary reports
+equal-weight mean AUC, year-to-year standard deviation, worst/best AUC, mean
+accuracy and balanced accuracy, mean log loss, mean AUC gap, and paired mean
+AUC change from V1 (when included). Year-to-year variability is descriptive,
+not a confidence interval; stock returns on one market date are correlated.
+Even walk-forward validation cannot guarantee future predictive performance.

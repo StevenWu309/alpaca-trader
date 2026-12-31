@@ -10,8 +10,14 @@ from config import API_KEY, SECRET_KEY
 from market_data import get_stock_data
 from data_processing import validate_data, transform_data
 from feature_engineering import add_features, add_targets
+from modeling import prepare_model_data
 from universe import get_stock_universe, sample_universe
-
+from modeling import (
+    prepare_model_data,
+    chronological_split,
+    FEATURE_COLUMNS,
+    TARGET_COLUMN
+)
 
 # 1. Initialize paper trading client
 client = TradingClient(
@@ -91,3 +97,20 @@ print(labeled_data[
     ["symbol", "timestamp", "close",
      "future_return_1d", "target_timestamp", "target"]
 ].tail(10).to_string(index=False))
+
+
+model_data = prepare_model_data(labeled_data)
+
+print(model_data.shape)
+print(model_data[FEATURE_COLUMNS].isna().sum())
+print(model_data[TARGET_COLUMN].value_counts())
+
+train_df, val_df, test_df = chronological_split(
+    model_data,
+    validation_start="2024-01-01",
+    test_start="2025-01-01"
+)
+
+print("Training:", train_df.shape)
+print("Validation:", val_df.shape)
+print("Testing:", test_df.shape)

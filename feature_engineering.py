@@ -62,3 +62,37 @@ def add_features(df):
 
 
     return featured_df
+
+def add_targets(df):
+    """
+    Generates next-trading-day returns and binary
+    classification targets for each stock.
+    """
+
+    target_df = df.copy()
+
+    # group observations by company
+    grouped = target_df.groupby("symbol")
+
+    # retrieve the next observation's closing price
+    future_close = grouped["close"].shift(-1)
+
+    # calculate future percentage return
+    target_df["future_return_1d"] = (
+        future_close / target_df["close"] - 1
+    )
+
+    # store the timestamp associated with the target
+    target_df["target_timestamp"] = grouped["timestamp"].shift(-1)
+
+    # generate binary classification target
+    target_df["target"] = (
+        target_df["future_return_1d"] > 0
+    ).astype("Int64")
+
+    # preserve missing targets
+    target_df["target"] = target_df["target"].where(
+        target_df["future_return_1d"].notna()
+    )
+
+    return target_df

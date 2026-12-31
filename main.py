@@ -9,7 +9,7 @@ from alpaca.data.enums import DataFeed
 from config import API_KEY, SECRET_KEY
 from market_data import get_stock_data
 from data_processing import validate_data, transform_data
-from feature_engineering import add_features
+from feature_engineering import add_features, add_targets
 from universe import get_stock_universe, sample_universe
 
 
@@ -66,7 +66,7 @@ for check, result in report.items():
 if any(report.values()):
     raise ValueError(f"Market data failed validation: {report}")
 
-# 7. Feature engineering
+#7 feature engineering
 featured_data = add_features(market_data)
 
 print("\nFeatured dataset shape:", featured_data.shape)
@@ -75,3 +75,19 @@ print(featured_data.tail(3).T)
 
 print("\nMissing values:")
 print(featured_data.isna().sum())
+
+
+#8 target engineering
+labeled_data = add_targets(featured_data)
+
+print("\nTarget distribution:")
+print(labeled_data["target"].value_counts(dropna=False))
+
+print("\nLabeled dataset shape:")
+print(labeled_data.shape)
+
+print("\nExample targets:")
+print(labeled_data[
+    ["symbol", "timestamp", "close",
+     "future_return_1d", "target_timestamp", "target"]
+].tail(10).to_string(index=False))

@@ -20,7 +20,7 @@ from sklearn.neural_network import MLPClassifier
 
 from xgboost import XGBClassifier
 
-FEATURE_COLUMNS = [
+V1_FEATURE_COLUMNS = [
     "return_1d",
     "return_5d",
     "return_20d",
@@ -32,6 +32,36 @@ FEATURE_COLUMNS = [
     "volatility_ratio",
     "relative_volume_20d"
 ]
+
+MARKET_FEATURE_COLUMNS = [
+    "market_return_1d",
+    "market_return_5d",
+    "market_return_20d",
+    "market_return_60d",
+    "market_volatility_20d",
+    "market_sma_distance_20"
+]
+
+EXCESS_RETURN_COLUMNS = [
+    "excess_return_1d",
+    "excess_return_5d",
+    "excess_return_20d",
+    "excess_return_60d"
+]
+
+FEATURE_COLUMNS = (
+    [
+        col for col in V1_FEATURE_COLUMNS
+        if col not in [
+            "return_1d",
+            "return_5d",
+            "return_20d",
+            "return_60d"
+        ]
+    ]
+    + MARKET_FEATURE_COLUMNS
+    + EXCESS_RETURN_COLUMNS
+)
 
 TARGET_COLUMN = "target"
 

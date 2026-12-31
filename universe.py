@@ -1,5 +1,6 @@
 import pandas as pd
 from pathlib import Path
+import random
 
 DATA_PATH = Path(__file__).resolve().parent / "data" / "sp500_components_history.csv"
 
@@ -35,8 +36,6 @@ def get_stock_universe(as_of_date):
     symbols = list(dict.fromkeys(symbols))
 
     return symbols
-
-import random
 
 def sample_universe(symbols, n, seed=42):
     """

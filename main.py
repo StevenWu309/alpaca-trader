@@ -1,18 +1,19 @@
-from config import API_KEY, SECRET_KEY
-
 from datetime import datetime, timezone
 
-#alpaca
+# Alpaca
 from alpaca.trading.client import TradingClient
 from alpaca.data.timeframe import TimeFrame
 from alpaca.data.enums import DataFeed
 
-#across files
+# Project modules
+from config import API_KEY, SECRET_KEY
 from market_data import get_stock_data
 from data_processing import validate_data, transform_data
 from feature_engineering import add_features
 from universe import get_stock_universe, sample_universe
 
+
+# 1. Initialize paper trading client
 client = TradingClient(
     API_KEY,
     SECRET_KEY,
@@ -21,45 +22,56 @@ client = TradingClient(
 
 account = client.get_account()
 
-print(account)
+# 2. Construct stock universe
+symbols = get_stock_universe("2020-01-01")
+sample_symbols = sample_universe(symbols, 50)
 
-#testing my function
-#df = get_stock_data(["NVDA"], datetime(2026, 1, 1, tzinfo=timezone.utc), datetime(2026, 12, 1, tzinfo=timezone.utc), TimeFrame.Week, DataFeed.SIP)
-#print(df.reset_index().to_string(index=False))
+print("Universe size:", len(symbols))
+print("Sample size:", len(sample_symbols))
 
-#first pull for ETL pipeline
-big_tech = get_stock_data(
-    ["NVDA", "AAPL", "GOOGL"],
+
+# 3. Extract historical market data
+market_data = get_stock_data(
+    sample_symbols,
     datetime(2020, 1, 1, tzinfo=timezone.utc),
     datetime(2026, 1, 1, tzinfo=timezone.utc),
     TimeFrame.Day,
     DataFeed.SIP
 )
 
-big_tech = transform_data(big_tech)
 
-report = validate_data(big_tech)
+# 4. Transform data
+market_data = transform_data(market_data)
 
-if any(report.values()):
-    raise ValueError(f"Market data failed validation: {report}")
+# 5. Check stock coverage
+returned_symbols = set(market_data["symbol"])
+missing_symbols = set(sample_symbols) - returned_symbols
+
+print("Requested symbols:", len(sample_symbols))
+print("Returned symbols:", len(returned_symbols))
+print("Missing symbols:", missing_symbols)
+
+print(market_data.groupby("symbol")["timestamp"].agg(
+    ["count", "min", "max"]
+))
+
+# 6. Validate data
+report = validate_data(market_data)
+
+print("\nValidation Report:")
 
 for check, result in report.items():
     print(f"{check}: {result}")
 
-print(big_tech)
+if any(report.values()):
+    raise ValueError(f"Market data failed validation: {report}")
 
-featured_data = add_features(big_tech)
-print(featured_data.tail(10).to_string(index=False))
+# 7. Feature engineering
+featured_data = add_features(market_data)
 
+print("\nFeatured dataset shape:", featured_data.shape)
+
+print(featured_data.tail(3).T)
+
+print("\nMissing values:")
 print(featured_data.isna().sum())
-
-symbols = get_stock_universe("2020-01-01")
-
-print("Number of symbols:", len(symbols))
-print("First 10 symbols:", symbols[:10])
-print("Unique symbols:", len(set(symbols)))
-
-symbols = get_stock_universe("2020-01-01")
-sample_symbols = sample_universe(symbols, 50)
-
-print(sample_symbols)

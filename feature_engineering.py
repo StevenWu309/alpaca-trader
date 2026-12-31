@@ -157,3 +157,94 @@ def add_market_features(df, market_df):
     ).reset_index(drop=True)
 
     return featured_df
+
+def validate_session_coverage(df, market_df):
+    """
+    Reject internal gaps in stock histories relative to the benchmark sessions.
+    Shorter listing histories are allowed; missing middle sessions are not.
+    This checks against supplied SPY dates, not an independent exchange calendar.
+    """
+    market_dates = pd.Index(market_df["timestamp"].sort_values())
+    if market_dates.empty or not market_dates.is_unique:
+        raise ValueError("Expected one SPY observation per market session")
+
+    ordered = df.sort_values(["symbol", "timestamp"])
+    positions = pd.Series(
+        market_dates.get_indexer(ordered["timestamp"]),
+        index=ordered.index
+    )
+    if (positions < 0).any():
+        raise ValueError("Stock sessions without matching SPY observations")
+
+    steps = positions.groupby(ordered["symbol"]).diff()
+    gaps = ordered.loc[steps.notna() & steps.ne(1), "symbol"].unique()
+    if len(gaps):
+        raise ValueError(f"Nonconsecutive market sessions for: {list(gaps)}")
+
+
+def add_market_sensitivity_features(df):
+    """
+    V3: Estimate rolling beta and correlation with SPY using completed
+    daily returns from each stock and the same dates of market returns.
+    """
+    featured_df = df.sort_values(["symbol", "timestamp"]).reset_index(drop=True).copy()
+
+    for period in (20, 60):
+        beta_col = f"beta_{period}d"
+        corr_col = f"market_correlation_{period}d"
+        featured_df[beta_col] = float("nan")
+        featured_df[corr_col] = float("nan")
+
+        for _, group in featured_df.groupby("symbol", sort=False):
+            stock_returns = group["return_1d"]
+            market_returns = group["market_return_1d"]
+
+            # Both series must have an observation for the same session.
+            market_returns = market_returns.where(stock_returns.notna())
+            stock_returns = stock_returns.where(market_returns.notna())
+
+            stock_window = stock_returns.rolling(period, min_periods=period)
+            market_window = market_returns.rolling(period, min_periods=period)
+            covariance = stock_window.cov(market_returns)
+            variance = market_window.var()
+            beta = covariance / variance.where(variance > 0)
+            correlation = stock_window.corr(market_returns)
+            correlation = correlation.where(
+                (variance > 0) & (stock_window.var() > 0)
+            ).clip(-1, 1)
+
+            featured_df.loc[group.index, beta_col] = beta
+            featured_df.loc[group.index, corr_col] = correlation
+
+    return featured_df
+
+
+def add_cross_sectional_features(df):
+    """
+    V4: Compare stocks with other available stocks on the same completed
+    session. Percentile ranks and breadth describe our sampled universe,
+    not the entire S&P 500.
+    """
+    featured_df = df.copy()
+    rank_columns = {
+        "return_5d": "momentum_rank_5d",
+        "return_20d": "momentum_rank_20d",
+        "return_60d": "momentum_rank_60d",
+        "volatility_20d": "volatility_rank_20d",
+        "relative_volume_20d": "relative_volume_rank"
+    }
+
+    for source, destination in rank_columns.items():
+        featured_df[destination] = (
+            featured_df.groupby("timestamp")[source].rank(pct=True)
+        )
+
+    # Exclude missing returns from the numerator and denominator.
+    # An unchanged close counts as non-positive.
+    positive = featured_df["return_1d"].gt(0).astype(float)
+    positive = positive.where(featured_df["return_1d"].notna())
+    featured_df["market_breadth"] = positive.groupby(
+        featured_df["timestamp"]
+    ).transform("mean")
+
+    return featured_df

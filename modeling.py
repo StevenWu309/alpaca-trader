@@ -18,8 +18,6 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.pipeline import Pipeline
 from sklearn.neural_network import MLPClassifier
 
-from xgboost import XGBClassifier
-
 V1_FEATURE_COLUMNS = [
     "return_1d",
     "return_5d",
@@ -49,34 +47,59 @@ EXCESS_RETURN_COLUMNS = [
     "excess_return_60d"
 ]
 
-FEATURE_COLUMNS = (
-    [
-        col for col in V1_FEATURE_COLUMNS
-        if col not in [
-            "return_1d",
-            "return_5d",
-            "return_20d",
-            "return_60d"
-        ]
-    ]
+# V2 uses the relative-return representation from the original experiment.
+V2_FEATURE_COLUMNS = (
+    [col for col in V1_FEATURE_COLUMNS if col not in (
+        "return_1d", "return_5d", "return_20d", "return_60d"
+    )]
     + MARKET_FEATURE_COLUMNS
     + EXCESS_RETURN_COLUMNS
 )
 
+SENSITIVITY_FEATURE_COLUMNS = [
+    "beta_20d",
+    "beta_60d",
+    "market_correlation_20d",
+    "market_correlation_60d"
+]
+
+CROSS_SECTIONAL_FEATURE_COLUMNS = [
+    "momentum_rank_5d",
+    "momentum_rank_20d",
+    "momentum_rank_60d",
+    "volatility_rank_20d",
+    "relative_volume_rank",
+    "market_breadth"
+]
+
+V3_FEATURE_COLUMNS = V2_FEATURE_COLUMNS + SENSITIVITY_FEATURE_COLUMNS
+V4_FEATURE_COLUMNS = V3_FEATURE_COLUMNS + CROSS_SECTIONAL_FEATURE_COLUMNS
+
+FEATURE_SETS = {
+    "V1": V1_FEATURE_COLUMNS,
+    "V2": V2_FEATURE_COLUMNS,
+    "V3": V3_FEATURE_COLUMNS,
+    "V4": V4_FEATURE_COLUMNS
+}
+
+# Backward-compatible default for callers using the original V2 interface.
+FEATURE_COLUMNS = V2_FEATURE_COLUMNS
+
 TARGET_COLUMN = "target"
 
-def prepare_model_data(df):
+def prepare_model_data(df, feature_columns=None):
     """
     Prepares financial features and targets
     for supervised machine learning.
     """
 
+    feature_columns = FEATURE_COLUMNS if feature_columns is None else list(feature_columns)
     model_df = df.copy()
 
-    model_df[FEATURE_COLUMNS] = model_df[FEATURE_COLUMNS].replace(
-    [np.inf, -np.inf], np.nan
-)
-    required_columns = FEATURE_COLUMNS + [TARGET_COLUMN]
+    model_df[feature_columns] = model_df[feature_columns].replace(
+        [np.inf, -np.inf], np.nan
+    )
+    required_columns = feature_columns + [TARGET_COLUMN, "target_timestamp"]
     model_df = model_df.dropna(subset=required_columns)
 
     model_df = model_df.sort_values(["timestamp", "symbol"])
@@ -95,6 +118,9 @@ def chronological_split(df, validation_start, test_start):
 
     validation_start = pd.to_datetime(validation_start, utc=True)
     test_start = pd.to_datetime(test_start, utc=True)
+
+    if validation_start >= test_start:
+        raise ValueError("validation_start must be before test_start")
 
     # 1. Construct training dataset
     train_df = df[
@@ -116,27 +142,29 @@ def chronological_split(df, validation_start, test_start):
 
     return train_df, val_df, test_df
 
-def train_baseline(train_df):
+def train_baseline(train_df, feature_columns=None):
     """
-    Trains a majority-class baseline classifier
+    Trains a majority-class baseline with training class frequencies
     using the training dataset.
     """
 
-    X_train = train_df[FEATURE_COLUMNS]
-    y_train = train_df[TARGET_COLUMN]
+    feature_columns = FEATURE_COLUMNS if feature_columns is None else list(feature_columns)
+    X_train = train_df[feature_columns]
+    y_train = train_df[TARGET_COLUMN].astype(int)
 
-    model = DummyClassifier(strategy="most_frequent")
+    model = DummyClassifier(strategy="prior")
 
     model.fit(X_train, y_train)
 
     return model
 
-def evaluate_model(model, df):
+def evaluate_model(model, df, feature_columns=None):
     """
     Evaluates classification predictions and probabilities.
     """
 
-    X = df[FEATURE_COLUMNS]
+    feature_columns = FEATURE_COLUMNS if feature_columns is None else list(feature_columns)
+    X = df[feature_columns]
     y = df[TARGET_COLUMN].astype(int)
 
     predictions = model.predict(X)
@@ -160,12 +188,13 @@ def evaluate_model(model, df):
 # Increasing model complexity from logistic regression to XGBoost and a neural network
 # DID NOT materially improve next-day stock direction prediction using our initial set of technical indicators.
 
-def train_logistic_regression(train_df):
+def train_logistic_regression(train_df, feature_columns=None):
     """
     Trains a standardized logistic regression classifier.
     """
 
-    X_train = train_df[FEATURE_COLUMNS]
+    feature_columns = FEATURE_COLUMNS if feature_columns is None else list(feature_columns)
+    X_train = train_df[feature_columns]
     y_train = train_df[TARGET_COLUMN].astype(int)
 
     model = Pipeline([
@@ -181,13 +210,16 @@ def train_logistic_regression(train_df):
 
     return model
 
-def train_xgboost(train_df):
+def train_xgboost(train_df, feature_columns=None):
     """
     Trains an XGBoost binary classification model.
     """
 
-    X_train = train_df[FEATURE_COLUMNS]
+    feature_columns = FEATURE_COLUMNS if feature_columns is None else list(feature_columns)
+    X_train = train_df[feature_columns]
     y_train = train_df[TARGET_COLUMN].astype(int)
+
+    from xgboost import XGBClassifier
 
     model = XGBClassifier(
         n_estimators=100,
@@ -206,13 +238,14 @@ def train_xgboost(train_df):
 
     return model
 
-def train_neural_network(train_df):
+def train_neural_network(train_df, feature_columns=None):
     """
     Trains a feedforward neural network for
     next-day stock direction classification.
     """
 
-    X_train = train_df[FEATURE_COLUMNS]
+    feature_columns = FEATURE_COLUMNS if feature_columns is None else list(feature_columns)
+    X_train = train_df[feature_columns]
     y_train = train_df[TARGET_COLUMN].astype(int)
 
     model = Pipeline([

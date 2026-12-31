@@ -1,16 +1,17 @@
-import pandas as pd
-
+import argparse
 from datetime import datetime, timezone
 
-# Alpaca
-from alpaca.trading.client import TradingClient
-from alpaca.data.timeframe import TimeFrame
-from alpaca.data.enums import DataFeed
+import pandas as pd
 
-# Project modules
-from config import API_KEY, SECRET_KEY
-from market_data import get_stock_data
 from data_processing import validate_data, transform_data
+from feature_engineering import (
+    add_features,
+    add_market_features,
+    add_market_sensitivity_features,
+    add_cross_sectional_features,
+    add_targets,
+    validate_session_coverage
+)
 from universe import get_stock_universe, sample_universe
 from modeling import (
     train_baseline,
@@ -20,202 +21,154 @@ from modeling import (
     evaluate_model,
     prepare_model_data,
     chronological_split,
-    FEATURE_COLUMNS,
-    TARGET_COLUMN
-)
-
-from feature_engineering import (
-    add_features,
-    add_targets,
-    add_market_features
-    )
-
-
-# 1. Initialize paper trading client
-client = TradingClient(
-    API_KEY,
-    SECRET_KEY,
-    paper=True
-)
-
-account = client.get_account()
-
-# 2. Construct stock universe
-symbols = get_stock_universe("2020-01-01")
-sample_symbols = sample_universe(symbols, 50)
-
-print("Universe size:", len(symbols))
-print("Sample size:", len(sample_symbols))
-
-
-# 3. Extract historical market data
-market_data = get_stock_data(
-    sample_symbols,
-    datetime(2020, 1, 1, tzinfo=timezone.utc),
-    datetime(2026, 1, 1, tzinfo=timezone.utc),
-    TimeFrame.Day,
-    DataFeed.SIP
+    FEATURE_SETS
 )
 
 
-# 4. Transform data
-market_data = transform_data(market_data)
-
-# 5. Check stock coverage
-returned_symbols = set(market_data["symbol"])
-missing_symbols = set(sample_symbols) - returned_symbols
-
-print("Requested symbols:", len(sample_symbols))
-print("Returned symbols:", len(returned_symbols))
-print("Missing symbols:", missing_symbols)
-
-print(market_data.groupby("symbol")["timestamp"].agg(
-    ["count", "min", "max"]
-))
-
-# 6. Validate data
-report = validate_data(market_data)
-
-print("\nValidation Report:")
-
-for check, result in report.items():
-    print(f"{check}: {result}")
-
-if any(report.values()):
-    raise ValueError(f"Market data failed validation: {report}")
-
-#7 feature engineering
-
-# Retrieve market benchmark data
-spy_data = get_stock_data(
-    ["SPY"],
-    datetime(2020, 1, 1, tzinfo=timezone.utc),
-    datetime(2026, 1, 1, tzinfo=timezone.utc),
-    TimeFrame.Day,
-    DataFeed.SIP
-)
-
-spy_data = transform_data(spy_data)
-
-spy_report = validate_data(spy_data)
-
-if any(spy_report.values()):
-    raise ValueError(f"SPY data failed validation: {spy_report}")
-
-featured_data = add_features(market_data)
-
-featured_data = add_market_features(
-    featured_data,
-    spy_data
-)
-
-print("\nFeatured dataset shape:", featured_data.shape)
-
-print(featured_data.tail(3).T)
-
-print("\nMissing values:")
-print(featured_data.isna().sum())
-
-
-#8 target engineering
-labeled_data = add_targets(featured_data)
-
-print("\nTarget distribution:")
-print(labeled_data["target"].value_counts(dropna=False))
-
-print("\nLabeled dataset shape:")
-print(labeled_data.shape)
-
-print("\nExample targets:")
-print(labeled_data[
-    ["symbol", "timestamp", "close",
-     "future_return_1d", "target_timestamp", "target"]
-].tail(10).to_string(index=False))
-
-
-model_data = prepare_model_data(labeled_data)
-
-print(model_data.shape)
-print(model_data[FEATURE_COLUMNS].isna().sum())
-print(model_data[TARGET_COLUMN].value_counts())
-
-train_df, val_df, test_df = chronological_split(
-    model_data,
-    validation_start="2024-01-01",
-    test_start="2025-01-01"
-)
-
-print("Training:", train_df.shape)
-print("Validation:", val_df.shape)
-print("Testing:", test_df.shape)
-
-# 11. Train classification models
-models = {
-    "Baseline": train_baseline(train_df),
-    "Logistic Regression": train_logistic_regression(train_df),
-    "XGBoost": train_xgboost(train_df),
-    "Neural Network": train_neural_network(train_df)
+MODEL_TRAINERS = {
+    "Baseline": train_baseline,
+    "Logistic Regression": train_logistic_regression,
+    "XGBoost": train_xgboost,
+    "Neural Network": train_neural_network
 }
 
 
-# 12. Evaluate all models on validation data
-all_results = {}
+def run_experiments(train_df, val_df, versions, model_names):
+    """
+    Compare feature sets on the same chronological training/validation rows.
+    The held-out test dataset is deliberately not accepted by this function.
+    """
+    results = []
 
-for name, model in models.items():
+    for version in versions:
+        columns = FEATURE_SETS[version]
 
-    results = evaluate_model(model, val_df)
-    all_results[name] = results
+        for name in model_names:
+            print(f"Training {name} with {version} ({len(columns)} features)",
+                  flush=True)
+            model = MODEL_TRAINERS[name](train_df, columns)
+            train = evaluate_model(model, train_df, columns)
+            val = evaluate_model(model, val_df, columns)
 
-    print(f"\n{name} Validation Results:")
+            results.append({
+                "version": version,
+                "model": name,
+                "features": len(columns),
+                "train_accuracy": train["accuracy"],
+                "val_accuracy": val["accuracy"],
+                "train_auc": train["roc_auc"],
+                "val_auc": val["roc_auc"],
+                "auc_gap": train["roc_auc"] - val["roc_auc"],
+                "val_balanced_accuracy": val["balanced_accuracy"],
+                "train_log_loss": train["log_loss"],
+                "val_log_loss": val["log_loss"]
+            })
 
-    for metric, value in results.items():
-        print(f"{metric}: {value}")
+            print(f"  Validation AUC: {val['roc_auc']:.4f}")
+
+    return pd.DataFrame(results)
 
 
-# 13. Diagnose model generalization
+def main():
+    parser = argparse.ArgumentParser(
+        description="Paper-only Alpaca financial ML feature experiments"
+    )
+    parser.add_argument(
+        "--feature-set", choices=["all", *FEATURE_SETS], default="all",
+        help="Evaluate all versions or just one (default: all)"
+    )
+    parser.add_argument(
+        "--models", nargs="+", choices=list(MODEL_TRAINERS),
+        default=list(MODEL_TRAINERS),
+        help="Models to train (default: all four; quote names with spaces)"
+    )
+    args = parser.parse_args()
+    versions = list(FEATURE_SETS) if args.feature_set == "all" else [args.feature_set]
 
-diagnostic_results = []
+    # Import live API dependencies only when running the pipeline.
+    from alpaca.trading.client import TradingClient
+    from alpaca.data.timeframe import TimeFrame
+    from alpaca.data.enums import DataFeed
+    from config import API_KEY, SECRET_KEY
+    from market_data import get_stock_data
 
-for name, model in models.items():
+    # Read-only paper account check; this pipeline never submits orders.
+    client = TradingClient(API_KEY, SECRET_KEY, paper=True)
+    client.get_account()
 
-    train_results = evaluate_model(model, train_df)
-    val_results = evaluate_model(model, val_df)
+    # 1. Construct reproducible historical stock universe
+    symbols = get_stock_universe("2020-01-01")
+    sample_symbols = sample_universe(symbols, 50)
+    print("Universe size:", len(symbols))
+    print("Sample size:", len(sample_symbols))
 
-    diagnostic_results.append({
-        "model": name,
+    # 2. Request and validate stocks and SPY exactly once each
+    start = datetime(2020, 1, 1, tzinfo=timezone.utc)
+    end = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
-        "train_accuracy": train_results["accuracy"],
-        "val_accuracy": val_results["accuracy"],
+    market_data = transform_data(get_stock_data(
+        sample_symbols, start, end, TimeFrame.Day, DataFeed.SIP
+    ))
+    spy_data = transform_data(get_stock_data(
+        ["SPY"], start, end, TimeFrame.Day, DataFeed.SIP
+    ))
 
-        "train_auc": train_results["roc_auc"],
-        "val_auc": val_results["roc_auc"],
+    for name, data in [("Stocks", market_data), ("SPY", spy_data)]:
+        report = validate_data(data)
+        print(f"{name} validation: {report}")
+        if any(report.values()):
+            raise ValueError(f"{name} data failed validation: {report}")
 
-        "auc_gap": (
-            train_results["roc_auc"]
-            - val_results["roc_auc"]
-        ),
+    returned_symbols = set(market_data["symbol"])
+    missing_symbols = set(sample_symbols) - returned_symbols
+    print("Requested symbols:", len(sample_symbols))
+    print("Returned symbols:", len(returned_symbols))
+    print("Missing symbols:", missing_symbols)
+    if missing_symbols:
+        raise ValueError("Cannot compare feature sets with missing requested stocks")
+    if set(spy_data["symbol"]) != {"SPY"}:
+        raise ValueError("Expected only SPY in market benchmark data")
 
-        "train_log_loss": train_results["log_loss"],
-        "val_log_loss": val_results["log_loss"]
-    })
+    print(market_data.groupby("symbol")["timestamp"].agg(["count", "min", "max"]))
+    validate_session_coverage(market_data, spy_data)
 
-diagnostics = pd.DataFrame(diagnostic_results)
+    # 3. Build V1–V4 features, always before constructing future targets
+    featured_data = add_features(market_data)
+    featured_data = add_market_features(featured_data, spy_data)
+    featured_data = add_market_sensitivity_features(featured_data)
+    featured_data = add_cross_sectional_features(featured_data)
+    labeled_data = add_targets(featured_data)
 
-print("\nModel Diagnostics:")
-print(diagnostics.round(4).to_string(index=False))
+    print("Featured dataset:", featured_data.shape)
+    print("Labeled dataset:", labeled_data.shape)
 
-# Retrieve market benchmark data
-spy_data = get_stock_data(
-    ["SPY"],
-    datetime(2020, 1, 1, tzinfo=timezone.utc),
-    datetime(2026, 1, 1, tzinfo=timezone.utc),
-    TimeFrame.Day,
-    DataFeed.SIP
-)
+    # 4. Use the union of all predictors for a common eligible sample.
+    # This makes V1–V4 comparisons meaningful, even if V3/V4 add NaNs.
+    common_columns = list(dict.fromkeys(
+        col for columns in FEATURE_SETS.values() for col in columns
+    ))
+    model_data = prepare_model_data(labeled_data, common_columns)
+    train_df, val_df, test_df = chronological_split(
+        model_data, validation_start="2024-01-01", test_start="2025-01-01"
+    )
+    if train_df.empty or val_df.empty:
+        raise ValueError("Training and validation datasets must not be empty")
 
-spy_data = transform_data(spy_data)
+    print("Common modeling dataset:", model_data.shape)
+    print("Training:", train_df.shape)
+    print("Validation:", val_df.shape)
+    print("Held-out test (not evaluated):", test_df.shape)
+    print("Purged:", len(model_data) - len(train_df) - len(val_df) - len(test_df))
 
-spy_report = validate_data(spy_data)
+    # 5. Compare models; keep 2025 untouched for final evaluation
+    diagnostics = run_experiments(train_df, val_df, versions, args.models)
+    print("\nModel Diagnostics:")
+    print(diagnostics.round(4).to_string(index=False))
+    print("\nValidation AUC by feature version:")
+    print(diagnostics.pivot(
+        index="model", columns="version", values="val_auc"
+    ).round(4).to_string())
 
-if any(spy_report.values()):
-    raise ValueError(f"SPY data failed validation: {spy_report}")
+
+if __name__ == "__main__":
+    main()

@@ -13,6 +13,7 @@ from feature_engineering import (
     validate_session_coverage
 )
 from universe import get_stock_universe, sample_universe
+from validation import expanding_window_splits, summarize_walk_forward
 from modeling import (
     train_baseline,
     train_logistic_regression,
@@ -69,6 +70,22 @@ def run_experiments(train_df, val_df, versions, model_names):
     return pd.DataFrame(results)
 
 
+def run_walk_forward(model_data, versions, model_names):
+    """Fit fresh models for each annual fold; never evaluate the holdout."""
+    results = []
+
+    for year, train_df, val_df in expanding_window_splits(model_data):
+        print(f"\nValidation year {year}: "
+              f"{len(train_df):,} train, {len(val_df):,} validation", flush=True)
+        fold_results = run_experiments(train_df, val_df, versions, model_names)
+        fold_results.insert(0, "validation_year", year)
+        fold_results.insert(1, "train_rows", len(train_df))
+        fold_results.insert(2, "validation_rows", len(val_df))
+        results.append(fold_results)
+
+    return pd.concat(results, ignore_index=True)
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Paper-only Alpaca financial ML feature experiments"
@@ -81,6 +98,10 @@ def main():
         "--models", nargs="+", choices=list(MODEL_TRAINERS),
         default=list(MODEL_TRAINERS),
         help="Models to train (default: all four; quote names with spaces)"
+    )
+    parser.add_argument(
+        "--validation", choices=["single", "walk-forward"], default="single",
+        help="2024-only validation or expanding annual folds (2021–2024)"
     )
     args = parser.parse_args()
     versions = list(FEATURE_SETS) if args.feature_set == "all" else [args.feature_set]
@@ -161,6 +182,17 @@ def main():
     print("Purged:", len(model_data) - len(train_df) - len(val_df) - len(test_df))
 
     # 5. Compare models; keep 2025 untouched for final evaluation
+    if args.validation == "walk-forward":
+        diagnostics = run_walk_forward(model_data, versions, args.models)
+        print("\nAnnual validation ROC-AUC:")
+        print(diagnostics.pivot(
+            index=["version", "model"],
+            columns="validation_year", values="val_auc"
+        ).round(4).to_string())
+        print("\nWalk-forward summary (equal weight per year):")
+        print(summarize_walk_forward(diagnostics).round(4).to_string(index=False))
+        return
+
     diagnostics = run_experiments(train_df, val_df, versions, args.models)
     print("\nModel Diagnostics:")
     print(diagnostics.round(4).to_string(index=False))

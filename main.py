@@ -11,6 +11,7 @@ from alpaca.data.enums import DataFeed
 from market_data import get_stock_data
 from data_processing import validate_data, transform_data
 from feature_engineering import add_features
+from universe import get_stock_universe, sample_universe
 
 client = TradingClient(
     API_KEY,
@@ -39,6 +40,9 @@ big_tech = transform_data(big_tech)
 
 report = validate_data(big_tech)
 
+if any(report.values()):
+    raise ValueError(f"Market data failed validation: {report}")
+
 for check, result in report.items():
     print(f"{check}: {result}")
 
@@ -48,3 +52,14 @@ featured_data = add_features(big_tech)
 print(featured_data.tail(10).to_string(index=False))
 
 print(featured_data.isna().sum())
+
+symbols = get_stock_universe("2020-01-01")
+
+print("Number of symbols:", len(symbols))
+print("First 10 symbols:", symbols[:10])
+print("Unique symbols:", len(set(symbols)))
+
+symbols = get_stock_universe("2020-01-01")
+sample_symbols = sample_universe(symbols, 50)
+
+print(sample_symbols)

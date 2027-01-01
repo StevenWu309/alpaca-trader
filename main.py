@@ -118,8 +118,16 @@ def main():
     )
     mode.add_argument("--news-ablation", action="store_true",
                       help="Compare news activity and sentiment on matched annual cohorts")
+    mode.add_argument("--relative-experiment", action="store_true",
+                      help="Focused R1 vs V2 five-session stock-ranking experiment")
+    parser.add_argument("--sample-size", type=int, default=None,
+                        help="R1 sample size (default 50)")
+    parser.add_argument("--sample-seed", type=int, default=None,
+                        help="R1 reproducible sample seed (default 42)")
+    parser.add_argument("--start-year", type=int, default=None,
+                        help="R1 start year, 2016–2020 if historical data is available")
     parser.add_argument("--verbose", action="store_true",
-                        help="Show full news-ablation diagnostics instead of compact output")
+                        help="Show additional diagnostics for news ablation or R1")
     parser.add_argument("--coverage-min", type=float, default=None,
                         help="Minimum past-session news fraction for ablation cohort (default .20)")
     parser.add_argument(
@@ -147,6 +155,22 @@ def main():
     parser.add_argument("--news-batch-size", type=int, default=16,
                         help="Number of headlines per inference batch")
     args = parser.parse_args()
+    if args.relative_experiment:
+        if (args.feature_set or args.models or args.targets or args.objective
+                or args.regressors or args.news or args.news_source or args.news_archive_path
+                or args.refresh_news or args.news_model_revision or args.news_batch_size != 16
+                or args.coverage_min is not None or args.validation == "single"):
+            parser.error("R1 fixes feature sets, target, estimators and walk-forward validation; no news")
+        size = args.sample_size if args.sample_size is not None else 50
+        seed = args.sample_seed if args.sample_seed is not None else 42
+        start_year = args.start_year if args.start_year is not None else 2020
+        if size < 5 or not 2016 <= start_year <= 2020:
+            parser.error("R1 requires at least 5 stocks and start year 2016–2020")
+        from relative_experiments import run_relative_research
+        run_relative_research(size, seed, start_year, args.verbose)
+        return
+    if any(value is not None for value in (args.sample_size, args.sample_seed, args.start_year)):
+        parser.error("Sample size, seed and start year require --relative-experiment")
     verbose = not args.news_ablation or args.verbose
     target_mode = args.target_experiments or args.continuous_experiments or args.news_ablation
     if target_mode and args.validation == "single":

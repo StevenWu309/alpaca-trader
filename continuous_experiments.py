@@ -7,11 +7,12 @@ from continuous_modeling import (
 )
 from modeling import FEATURE_SETS
 from target_engineering import build_target_frames
-from validation import expanding_window_splits
+from validation import expanding_window_splits, DEFAULT_VALIDATION_YEARS
 
 
 def run_continuous_experiments(featured_df, spy_df, names, versions,
-                               objectives, model_names, min_stocks=MIN_STOCKS):
+                               objectives, model_names, min_stocks=MIN_STOCKS,
+                               validation_years=DEFAULT_VALIDATION_YEARS):
     columns = list(dict.fromkeys([
         "return_20d", *(c for v in versions for c in FEATURE_SETS[v])
     ]))
@@ -20,7 +21,7 @@ def run_continuous_experiments(featured_df, spy_df, names, versions,
     for name, frame in frames.items():
         data = add_rank_labels(frame, min_stocks)
         print(f"\nContinuous target: {name} ({len(data):,} common rows)", flush=True)
-        for year, train, val in expanding_window_splits(data, require_binary=False):
+        for year, train, val in expanding_window_splits(data, validation_years, require_binary=False):
             print(f"  {year}: {len(train):,} train, {len(val):,} validation", flush=True)
             # Past 20-session return is a simple non-fitted rank benchmark.
             momentum = daily_rank_diagnostics(val, val["return_20d"], min_stocks)["ic"]

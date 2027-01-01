@@ -3,17 +3,17 @@ import pandas as pd
 
 from modeling import FEATURE_SETS
 from target_engineering import build_target_frames
-from validation import expanding_window_splits
+from validation import expanding_window_splits, DEFAULT_VALIDATION_YEARS
 
 
 def run_target_experiments(featured_df, spy_df, names, versions, model_names,
-                           run_experiments):
+                           run_experiments, validation_years=DEFAULT_VALIDATION_YEARS):
     columns = list(dict.fromkeys(c for v in versions for c in FEATURE_SETS[v]))
     frames = build_target_frames(featured_df, spy_df, names, columns)
     results = []
     for name, data in frames.items():
         print(f"\nTarget: {name} ({len(data):,} common rows)", flush=True)
-        for year, train, val in expanding_window_splits(data):
+        for year, train, val in expanding_window_splits(data, validation_years):
             print(f"  {year}: {len(train):,} train, {len(val):,} validation; "
                   f"positive fraction={val['target'].mean():.3f}", flush=True)
             fold = run_experiments(train, val, versions, model_names)

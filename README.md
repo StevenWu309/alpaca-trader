@@ -216,94 +216,139 @@ using these years may overfit. A realistic backtest requires an executable
 portfolio ruleset, turnover/transaction costs, capital constraints, and
 point-in-time universe checks; none of the IC or spread results prove profit.
 
-## V5: historical news sentiment (optional)
+## V5: headline sentiment (optional)
 
-Research question: does adding information from financial headlines improve
-out-of-sample predictions over price and market features alone? V5 is exactly
-V2 (16 price/market predictors) plus 11 news predictors, not a replacement
-for the price-only pipeline.
+Alpaca discontinued the Benzinga feed in November 2026 after a licensing
+issue. Its Fiscal.ai replacement has a much shorter archive, as confirmed
+by Alpaca staff in the [community forum](https://forum.alpaca.markets/t/news-feed-changes/20059).
+The project's real API smoke test returned HTTP 200 but no December AAPL
+headlines in 2020–2025, and current articles in 2026.
 
-### Run locally
+The default news source is now a compact historical research archive:
+[2084Collective/FNSPID_IMPROVED](https://huggingface.co/datasets/2084Collective/FNSPID_IMPROVED),
+a third-party FNSPID-derived Parquet mirror (28.6M rows, about 1.32 GB,
+six shards; pinned revision `93e41a31dace5bd0a777683827a41923e5bc0f60`).
+Original dataset: [FNSPID by Dong, Fan and Peng](https://huggingface.co/datasets/Zihan1004/FNSPID)
+([paper](https://arxiv.org/abs/2402.06698), 2024). The mirror has a very sparse
+dataset card and more rows than the original paper reports; audit its actual
+coverage, exact duplicate handling, and provenance before trusting research
+results. We do not assume this is complete or faithfully point-in-time.
+Use it only for noncommercial educational research under the original
+dataset terms and respect underlying publisher rights. Do not redistribute
+the downloaded headlines or checkpoint weights.
 
-From the activated project virtual environment, first check dependencies and
-the news API using a small pre-holdout query:
+### Quick start: score live headlines first
 
 ```bash
+python -m pip install "pyarrow>=19,<26"
 python -m unittest discover -s tests -v
-python news_data.py --symbols AAPL --start 2024-01-01 --end 2024-02-01
-python sentiment_analysis.py
+python live_news.py --symbols AAPL NVDA GOOGL --days 7
 ```
 
-Then compare V2 vs V5 on the same stock-session rows and 2021–2024 annual
-walk-forward folds (2020 initial training; 2025 not requested):
+This retrieves actual recent Alpaca news, scores it locally using FinBERT
+and prints headline probabilities and net sentiment. It neither trains
+models nor places orders. Live preview scores are cached separately from
+research scores and live articles are never joined into historical training.
+
+### Historical research
 
 ```bash
-python main.py --news
+python archive_news.py
 python main.py --target-experiments --news --targets next_open_1d next_open_5d next_open_20d
 ```
 
-The second experiment is the more actionable research design: use the
-information through the close, then measure returns beginning at the next
-open. The first retains the existing close-to-close direction target for
-comparison, not a realistically executable close-price strategy.
-Both default to baseline and logistic regression. Add
-`--models "Logistic Regression" "XGBoost"` if desired. To examine continuous
-return or rank prediction instead:
+The first command downloads the six Parquet shards to a local cache,
+scans only three columns in bounded batches, filters to the same
+reproducible 50-stock universe, deduplicates ticker/day/headline, and
+prints actual coverage per ticker and year. It requires no Alpaca keys
+or model inference. Allow at least several GB of free disk space for
+the Hub cache, filtered extract and FinBERT weights. It can take time
+on a slow connection. All cache files remain ignored by Git.
 
+The second command reuses the filtered archive, pulls corresponding
+Alpaca stock prices, uses the existing FinBERT model and SQLite cache,
+constructs V5 (16 V2 predictors + 11 news features), and compares it
+against V2 on identical stock-session samples, defaulting to the baseline
+and logistic regression. CPU inference may be lengthy. Completed
+sentiment batches and downloaded archive files persist across runs.
+
+The original FNSPID archive ends in 2023: this branch requests 2020–2023
+prices only and evaluates 2021, 2022 and 2023 annual walk-forward folds
+(2020 initial training). No 2024/2025 bars are requested in archive mode.
+2024 was already used for earlier validation, not an untouched test.
+2025 remains reserved for possible later evaluation if an appropriate
+headline source becomes available. Never compare three-fold averages
+against older four-fold averages as if the samples were the same.
+
+For a smaller experiment, set `--symbols AAPL NVDA` on the **archive
+preview**; it still scans the same shards, but extracts fewer headlines.
+The main modeling pipeline always uses the original 50-stock sample.
+A local CSV/Parquet file with `date,title,stock` (or original FNSPID
+`Date,Article_title,Stock_symbol`) can be used with
+`python archive_news.py --local-path PATH` and
+`python main.py --news --news-archive-path PATH`. A directory of Parquet
+shards is also supported. Local inputs are rescanned; remote filtered
+extracts are cached by immutable dataset revision, ticker set and dates.
+`--refresh-news` rebuilds the filtered extract from the pinned shards
+without downloading unchanged files again.
+
+Other experiments:
 ```bash
+python main.py --news
 python main.py --continuous-experiments --news --targets next_open_5d next_open_20d
+python main.py --news --feature-set all
 ```
 
-`--news --feature-set all` includes V1–V5; `--feature-set V5` runs V5 only.
-Existing price-only commands still exclude V5 and make no news requests.
-News experiments require annual walk-forward validation.
+`--feature-set V5` also enables archive news. Use `--news-source alpaca`
+to explicitly retry the original historical API if coverage is restored
+(it retains the original 2020–2024 research interval).
+Price-only commands are unchanged. News experiments require annual
+walk-forward validation.
 
 ### How the data flows
 
-- `news_data.py`: read-only Alpaca historical news REST queries for the same
-  50 sampled stocks (2020–2024); month-by-month downloads, every page,
-  retries on transient failures, complete-query JSON cache and ID deduplication.
-- `sentiment_analysis.py`: local ProsusAI/FinBERT inference on unique headlines,
-  probabilities for positive/negative/neutral, reusable SQLite score cache.
-  The exact Hugging Face model commit is printed; pin it for repeat runs with
-  `--news-model-revision <40-character SHA>`. CPU inference can take considerable
-  time. Use `--news-batch-size 8` if memory is limited.
-- `news_pipeline.py`: retrieves the real exchange calendar via the read-only
-  paper client and joins news to stock sessions, reporting coverage by symbol.
-- `news_features.py`: a headline is conservatively available at its
-  **last update timestamp**, assigned to the first regular-session close at
-  or after that timestamp. After-hours/weekend headlines roll to the next
-  session; the actual calendar handles early closes and DST. Exact repeated
-  headlines for a symbol/session count once. Rolling windows use exchange
-  sessions, not calendar days; no future headlines or centered windows.
+- `archive_news.py`: pinned historical archive adapter, bounded Parquet
+  reads, per-ticker/year coverage diagnostics and persistent extract cache.
+- `news_data.py`: existing paginated historical Alpaca REST client,
+  now an explicit alternative when history is available.
+- `live_news.py`: recent headline sentiment preview from Alpaca, isolated
+  from training.
+- `sentiment_analysis.py`: local ProsusAI/FinBERT inference on unique
+  headlines, three sentiment probabilities, persistent revision-aware
+  SQLite cache. Pin the printed model SHA with `--news-model-revision`.
+- `news_pipeline.py`: real exchange calendar, validation of news
+  coverage and join to stock sessions.
+- `news_features.py`: assigns news to the first regular-session close at
+  or after availability; trailing counts, mean net sentiment,
+  change in sentiment, positive and negative ratios, dispersion,
+  relative volume and presence indicator.
 
-Features: daily/5/20-session article counts, daily/5-session mean net sentiment
-(P(positive) minus P(negative)), change versus the preceding 5-session
-mean, trailing positive/negative label fractions, trailing sentiment dispersion,
-smoothed daily news volume relative to the previous 20 sessions, and a
-daily news-presence indicator. No-news aggregates are zero with explicit
-counts, rather than dropping quiet days. Headline sentiment is not
-entity-specific; the same score may apply to several tagged stocks.
+**Timing:** FNSPID timestamps may be rounded, missing or ambiguous.
+Treat every archive record as date-only and make it eligible only after
+its entire source calendar day ends in America/New_York. The first
+eligible close may be days later on weekends, holidays or early
+closings. Even an apparently precise source timestamp uses this safer
+rule. Alpaca records use their last update timestamp instead. Future
+targets begin at the next open in the next-open experiments. Dates and
+ticker associations in scraped data can be inaccurate, and headline
+revisions, missing or deleted articles and archive publication delays
+cannot be reconstructed. This lag reduces known timing leakage but
+does not establish true point-in-time coverage.
 
-Local caches are ignored by Git at `data/news_cache/`; do not commit or
-redistribute licensed headlines. Completed months and scored batches survive
-interruption. Subsequent runs reuse cache files (the preview uses a different
-query key from the full 50-stock experiment). `--refresh-news` replaces raw
-monthly caches; revised data may change historic results. Pin the model SHA
-and preserve your local cache if you need to reproduce an experiment.
+The 11 news features use trailing exchange sessions. No news is coded
+as zero with explicit counts and presence. A zero can mean missing
+coverage rather than a quiet market; wholly empty research years
+raise errors. Coverage by symbol/year is printed before and after the
+join. Ticker reuse, provider differences, source-specific article
+density and multi-company headlines remain important limitations:
+FinBERT scores the entire headline, not an individual company.
+Historical training coverage and current Fiscal.ai coverage may be
+quite different; do not assume a model transfers across sources.
+To compare honestly, use the same date-only lag in any future
+deployment experiment or explicitly validate a different availability
+policy. No automatic trading or live-money functionality is included.
 
-### Limitations
-
-Alpaca account permissions and historical news coverage vary; the real API
-must be tested locally. Empty or failed complete retrieval raises an error.
-Zero daily news is not proof that no article existed. Historical news returned
-today is not a genuine point-in-time archive: revised headlines, stock tags,
-missing/deleted articles, and publication delays cannot be reconstructed.
-Using last-update time avoids knowingly backdating the returned text but
-does not eliminate all archive bias. Assume a signal is computed after the
-regular-session bar and assigned information are available; no orders are
-submitted. ProsusAI/FinBERT is distributed under CC BY-NC-SA 4.0; use this
-pipeline for noncommercial educational research and obey the data provider's
-terms. Classifier performance on toy headlines does not establish trading
-predictability; compare annual AUC/log loss and rank IC against V2 on common
-rows before considering a paper backtest.
+FinBERT weights are distributed under CC BY-NC-SA 4.0, so this project
+uses them for noncommercial educational research. Actual historical
+coverage and model inference must be checked locally; unit tests use
+synthetic fixtures and fake providers, not historical performance.

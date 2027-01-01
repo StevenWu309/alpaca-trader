@@ -116,6 +116,12 @@ def main():
         "--continuous-experiments", action="store_true",
         help="Compare return regression and cross-sectional rank regression"
     )
+    mode.add_argument("--news-ablation", action="store_true",
+                      help="Compare news activity and sentiment on matched annual cohorts")
+    parser.add_argument("--verbose", action="store_true",
+                        help="Show full news-ablation diagnostics instead of compact output")
+    parser.add_argument("--coverage-min", type=float, default=None,
+                        help="Minimum past-session news fraction for ablation cohort (default .20)")
     parser.add_argument(
         "--targets", nargs="+", choices=list(TARGET_SPECS), default=None,
         help="Target names (classification: all ten; continuous: four next-open horizons)"
@@ -141,7 +147,8 @@ def main():
     parser.add_argument("--news-batch-size", type=int, default=16,
                         help="Number of headlines per inference batch")
     args = parser.parse_args()
-    target_mode = args.target_experiments or args.continuous_experiments
+    verbose = not args.news_ablation or args.verbose
+    target_mode = args.target_experiments or args.continuous_experiments or args.news_ablation
     if target_mode and args.validation == "single":
         parser.error("Target experiments require walk-forward validation")
     if args.targets is not None and not target_mode:
@@ -154,7 +161,11 @@ def main():
         parser.error("Use --regressors, not --models, for continuous experiments")
     if args.regressors is not None and len(set(args.regressors)) != len(args.regressors):
         parser.error("Select each regressor at most once")
-    use_news = args.news or args.feature_set == "V5"
+    if args.coverage_min is not None and (not args.news_ablation or not 0 < args.coverage_min <= 1):
+        parser.error("--coverage-min requires --news-ablation and a fraction in (0, 1]")
+    if args.news_ablation and (args.feature_set is not None or args.models is not None):
+        parser.error("News ablation fixes feature sets and estimator types for matched comparisons")
+    use_news = args.news or args.feature_set == "V5" or args.news_ablation
     if args.news and args.feature_set not in (None, "all", "V5"):
         parser.error("--news requires V5 or all feature sets")
     if not use_news and (args.refresh_news or args.news_model_revision or args.news_batch_size != 16
@@ -200,8 +211,11 @@ def main():
     # 1. Construct reproducible historical stock universe
     symbols = get_stock_universe("2020-01-01")
     sample_symbols = sample_universe(symbols, 50)
-    print("Universe size:", len(symbols))
-    print("Sample size:", len(sample_symbols))
+    if verbose:
+        print("Universe size:", len(symbols))
+        print("Sample size:", len(sample_symbols))
+    else:
+        print(f"Universe: {len(sample_symbols)} sampled stocks of {len(symbols)}")
 
     # 2. Request and validate stocks and SPY exactly once each
     start = datetime(2020, 1, 1, tzinfo=timezone.utc)
@@ -225,22 +239,27 @@ def main():
 
     for name, data in [("Stocks", market_data), ("SPY", spy_data)]:
         report = validate_data(data)
-        print(f"{name} validation: {report}")
+        if verbose:
+            print(f"{name} validation: {report}")
         if any(report.values()):
             raise ValueError(f"{name} data failed validation: {report}")
 
     returned_symbols = set(market_data["symbol"])
     missing_symbols = set(sample_symbols) - returned_symbols
-    print("Requested symbols:", len(sample_symbols))
-    print("Returned symbols:", len(returned_symbols))
-    print("Missing symbols:", missing_symbols)
+    if verbose:
+        print("Requested symbols:", len(sample_symbols))
+        print("Returned symbols:", len(returned_symbols))
+        print("Missing symbols:", missing_symbols)
     if missing_symbols:
         raise ValueError("Cannot compare feature sets with missing requested stocks")
     if set(spy_data["symbol"]) != {"SPY"}:
         raise ValueError("Expected only SPY in market benchmark data")
 
-    print(market_data.groupby("symbol")["timestamp"].agg(["count", "min", "max"]))
+    if verbose:
+        print(market_data.groupby("symbol")["timestamp"].agg(["count", "min", "max"]))
     validate_session_coverage(market_data, spy_data)
+    if not verbose:
+        print(f"Validated: {len(returned_symbols)}/{len(sample_symbols)} stocks; {len(market_data):,} stock sessions")
 
     # 3. Build V1–V4 features, always before constructing future targets
     featured_data = add_features(market_data)
@@ -254,8 +273,18 @@ def main():
             featured_data, spy_data, client, API_KEY, SECRET_KEY, start, end,
             DEFAULT_NEWS_CACHE, refresh=args.refresh_news,
             revision=args.news_model_revision, batch_size=args.news_batch_size,
-            source=news_source, archive_path=args.news_archive_path
+            source=news_source, archive_path=args.news_archive_path, verbose=verbose
         )
+    if args.news_ablation:
+        from news_ablation import run_news_ablation, print_ablation_report, DEFAULT_TARGETS, DEFAULT_COVERAGE
+        results = run_news_ablation(
+            featured_data, spy_data, args.targets or DEFAULT_TARGETS,
+            validation_years=validation_years,
+            min_coverage=args.coverage_min if args.coverage_min is not None else DEFAULT_COVERAGE,
+            verbose=verbose
+        )
+        print_ablation_report(results, verbose=verbose)
+        return
     if args.continuous_experiments:
         objectives = ["return", "rank"] if args.objective in (None, "both") else [args.objective]
         results = run_continuous_experiments(

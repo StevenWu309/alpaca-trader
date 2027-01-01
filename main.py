@@ -14,6 +14,8 @@ from feature_engineering import (
 )
 from universe import get_stock_universe, sample_universe
 from validation import expanding_window_splits, summarize_walk_forward
+from target_engineering import TARGET_SPECS
+from target_experiments import run_target_experiments, summarize_targets
 from modeling import (
     train_baseline,
     train_logistic_regression,
@@ -88,23 +90,41 @@ def run_walk_forward(model_data, versions, model_names):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Paper-only Alpaca financial ML feature experiments"
+        description="Paper-only Alpaca financial ML experiments"
     )
     parser.add_argument(
-        "--feature-set", choices=["all", *FEATURE_SETS], default="all",
-        help="Evaluate all versions or just one (default: all)"
+        "--feature-set", choices=["all", *FEATURE_SETS], default=None,
+        help="Feature sets (default: all for feature experiments, V2 for target experiments)"
     )
     parser.add_argument(
         "--models", nargs="+", choices=list(MODEL_TRAINERS),
-        default=list(MODEL_TRAINERS),
-        help="Models to train (default: all four; quote names with spaces)"
+        default=None,
+        help="Models to train (default: all for feature experiments, baseline and logistic for targets)"
     )
     parser.add_argument(
-        "--validation", choices=["single", "walk-forward"], default="single",
-        help="2024-only validation or expanding annual folds (2021–2024)"
+        "--validation", choices=["single", "walk-forward"], default=None,
+        help="2024-only (feature default) or annual folds (required for target experiments)"
+    )
+    parser.add_argument(
+        "--target-experiments", action="store_true",
+        help="Compare future return labels using annual walk-forward validation"
+    )
+    parser.add_argument(
+        "--targets", nargs="+", choices=list(TARGET_SPECS), default=None,
+        help="Select target names for target experiments (default: all eight)"
     )
     args = parser.parse_args()
-    versions = list(FEATURE_SETS) if args.feature_set == "all" else [args.feature_set]
+    if args.target_experiments and args.validation == "single":
+        parser.error("Target experiments require walk-forward validation")
+    if args.targets is not None and not args.target_experiments:
+        parser.error("--targets requires --target-experiments")
+    feature_set = args.feature_set or ("V2" if args.target_experiments else "all")
+    versions = list(FEATURE_SETS) if feature_set == "all" else [feature_set]
+    if args.models is None:
+        args.models = (["Baseline", "Logistic Regression"] if args.target_experiments
+                       else list(MODEL_TRAINERS))
+    if len(set(args.models)) != len(args.models):
+        parser.error("Select each model at most once")
 
     # Import live API dependencies only when running the pipeline.
     from alpaca.trading.client import TradingClient
@@ -125,7 +145,9 @@ def main():
 
     # 2. Request and validate stocks and SPY exactly once each
     start = datetime(2020, 1, 1, tzinfo=timezone.utc)
-    end = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    # Target research does not even request held-out 2025 daily bars.
+    end = datetime(2025 if args.target_experiments else 2026, 1, 1,
+                   tzinfo=timezone.utc)
 
     market_data = transform_data(get_stock_data(
         sample_symbols, start, end, TimeFrame.Day, DataFeed.SIP
@@ -158,6 +180,20 @@ def main():
     featured_data = add_market_features(featured_data, spy_data)
     featured_data = add_market_sensitivity_features(featured_data)
     featured_data = add_cross_sectional_features(featured_data)
+    if args.target_experiments:
+        results = run_target_experiments(
+            featured_data, spy_data, args.targets or list(TARGET_SPECS),
+            versions, args.models, run_experiments
+        )
+        print("\nAnnual target validation ROC-AUC:")
+        print(results.pivot(
+            index=["target_name", "version", "model"],
+            columns="validation_year", values="val_auc"
+        ).round(4).to_string())
+        print("\nTarget experiment summary (equal weight per year):")
+        print(summarize_targets(results).round(4).to_string(index=False))
+        return
+
     labeled_data = add_targets(featured_data)
 
     print("Featured dataset:", featured_data.shape)

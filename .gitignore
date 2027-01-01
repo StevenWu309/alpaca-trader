@@ -16,3 +16,6 @@ __pycache__/
 
 # Local historical headlines and sentiment cache
 /data/news_cache/
+
+# Local R1 experiment history
+/data/relative_experiments.jsonl

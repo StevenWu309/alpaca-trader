@@ -413,3 +413,53 @@ momentum and descriptive spread before trading costs. Annual results are
 descriptive, not statistical significance tests. IC is undefined if scores
 are constant; missing folds must not be read as zero. No trade signals,
 orders, or 2025 holdout evaluation are produced.
+
+## Focused stock-ranking research (R1)
+
+Rather than iterating over all feature sets and models, start with a single
+five-session stock-picking question. Keep previous experiments available, but
+run only Ridge (alpha 10) on V2 versus R1, and a 20-session momentum benchmark:
+
+```bash
+python main.py --relative-experiment
+python main.py --relative-experiment --sample-size 200
+python main.py --relative-experiment --sample-size 200 --sample-seed 43
+# Optional longer history (only if the API and historical universe support it):
+python main.py --relative-experiment --sample-size 200 --start-year 2018
+```
+
+The target is the percentile rank of each stock's return from the next
+session's open through the fifth subsequent session's close. R1 ranks the ten
+stock-only V1 inputs (returns, normalized moving averages, volatility and
+relative volume) within each timestamp, using average ties and percentiles
+from 0 to 1. The peer pool is defined from available finite V1/V2 predictors
+**before** future targets are constructed. V2 uses the original 16 predictors;
+market-wide features are excluded from R1. Relative-to-SPY returns would have
+the same cross-sectional ordering as raw returns on the same date. Both
+regressors use the same stock-days, train-only scaling, purged annual folds
+(2021–2024) and shared finite daily IC dates. 2025 bars are not requested.
+News and neural networks are not run.
+
+Read daily Spearman rank IC as the correlation between the ordering of
+predictions and realized future stock returns. Positive is better; a constant
+prediction has undefined IC. Annual means are equally weighted. The printed
+descriptive gate is positive R1 IC and a gain over momentum in **every** year,
+a gain over V2 in a majority of years, and oracle IC above .5 every year.
+Repeat the experiment with another seed before considering the holdout. This
+is not a significance test: overlapping horizons and correlated stocks remain.
+
+Diagnostic controls deliberately use future rank + random noise as an oracle
+feature in an isolated regression, and separately permute training labels
+within dates (three fixed seeds, scored against true validation returns).
+The oracle is never a candidate feature; shuffled IC should be near zero on
+average, but there is no guarantee for an individual year.
+
+The 50-stock default matches the original seed-42 sample; larger same-seed
+samples contain it. Different seeds may overlap. The universe is fixed from
+the historical index membership at the research start, not reconstituted each
+year; moving the start also changes the starting universe. Missing stocks
+or internal session gaps stop research rather than silently removing names.
+The API may not supply complete older/delisted stock histories. No orders
+are placed. Completed results (including failed gates) and runtime failures
+are appended to the git-ignored `data/relative_experiments.jsonl`; the log
+stores sample symbols, configuration and annual metrics, not credentials.

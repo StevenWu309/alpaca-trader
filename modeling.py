@@ -18,6 +18,8 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.pipeline import Pipeline
 from sklearn.neural_network import MLPClassifier
 
+from news_features import NEWS_FEATURE_COLUMNS
+
 V1_FEATURE_COLUMNS = [
     "return_1d",
     "return_5d",
@@ -75,12 +77,15 @@ CROSS_SECTIONAL_FEATURE_COLUMNS = [
 V3_FEATURE_COLUMNS = V2_FEATURE_COLUMNS + SENSITIVITY_FEATURE_COLUMNS
 V4_FEATURE_COLUMNS = V3_FEATURE_COLUMNS + CROSS_SECTIONAL_FEATURE_COLUMNS
 
-FEATURE_SETS = {
+PRICE_FEATURE_SETS = {
     "V1": V1_FEATURE_COLUMNS,
     "V2": V2_FEATURE_COLUMNS,
     "V3": V3_FEATURE_COLUMNS,
     "V4": V4_FEATURE_COLUMNS
 }
+
+V5_FEATURE_COLUMNS = V2_FEATURE_COLUMNS + NEWS_FEATURE_COLUMNS
+FEATURE_SETS = {**PRICE_FEATURE_SETS, "V5": V5_FEATURE_COLUMNS}
 
 # Backward-compatible default for callers using the original V2 interface.
 FEATURE_COLUMNS = V2_FEATURE_COLUMNS

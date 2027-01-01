@@ -215,3 +215,95 @@ same-date correlations make the metrics descriptive, and repeated selection
 using these years may overfit. A realistic backtest requires an executable
 portfolio ruleset, turnover/transaction costs, capital constraints, and
 point-in-time universe checks; none of the IC or spread results prove profit.
+
+## V5: historical news sentiment (optional)
+
+Research question: does adding information from financial headlines improve
+out-of-sample predictions over price and market features alone? V5 is exactly
+V2 (16 price/market predictors) plus 11 news predictors, not a replacement
+for the price-only pipeline.
+
+### Run locally
+
+From the activated project virtual environment, first check dependencies and
+the news API using a small pre-holdout query:
+
+```bash
+python -m unittest discover -s tests -v
+python news_data.py --symbols AAPL --start 2024-01-01 --end 2024-02-01
+python sentiment_analysis.py
+```
+
+Then compare V2 vs V5 on the same stock-session rows and 2021–2024 annual
+walk-forward folds (2020 initial training; 2025 not requested):
+
+```bash
+python main.py --news
+python main.py --target-experiments --news --targets next_open_1d next_open_5d next_open_20d
+```
+
+The second experiment is the more actionable research design: use the
+information through the close, then measure returns beginning at the next
+open. The first retains the existing close-to-close direction target for
+comparison, not a realistically executable close-price strategy.
+Both default to baseline and logistic regression. Add
+`--models "Logistic Regression" "XGBoost"` if desired. To examine continuous
+return or rank prediction instead:
+
+```bash
+python main.py --continuous-experiments --news --targets next_open_5d next_open_20d
+```
+
+`--news --feature-set all` includes V1–V5; `--feature-set V5` runs V5 only.
+Existing price-only commands still exclude V5 and make no news requests.
+News experiments require annual walk-forward validation.
+
+### How the data flows
+
+- `news_data.py`: read-only Alpaca historical news REST queries for the same
+  50 sampled stocks (2020–2024); month-by-month downloads, every page,
+  retries on transient failures, complete-query JSON cache and ID deduplication.
+- `sentiment_analysis.py`: local ProsusAI/FinBERT inference on unique headlines,
+  probabilities for positive/negative/neutral, reusable SQLite score cache.
+  The exact Hugging Face model commit is printed; pin it for repeat runs with
+  `--news-model-revision <40-character SHA>`. CPU inference can take considerable
+  time. Use `--news-batch-size 8` if memory is limited.
+- `news_pipeline.py`: retrieves the real exchange calendar via the read-only
+  paper client and joins news to stock sessions, reporting coverage by symbol.
+- `news_features.py`: a headline is conservatively available at its
+  **last update timestamp**, assigned to the first regular-session close at
+  or after that timestamp. After-hours/weekend headlines roll to the next
+  session; the actual calendar handles early closes and DST. Exact repeated
+  headlines for a symbol/session count once. Rolling windows use exchange
+  sessions, not calendar days; no future headlines or centered windows.
+
+Features: daily/5/20-session article counts, daily/5-session mean net sentiment
+(P(positive) minus P(negative)), change versus the preceding 5-session
+mean, trailing positive/negative label fractions, trailing sentiment dispersion,
+smoothed daily news volume relative to the previous 20 sessions, and a
+daily news-presence indicator. No-news aggregates are zero with explicit
+counts, rather than dropping quiet days. Headline sentiment is not
+entity-specific; the same score may apply to several tagged stocks.
+
+Local caches are ignored by Git at `data/news_cache/`; do not commit or
+redistribute licensed headlines. Completed months and scored batches survive
+interruption. Subsequent runs reuse cache files (the preview uses a different
+query key from the full 50-stock experiment). `--refresh-news` replaces raw
+monthly caches; revised data may change historic results. Pin the model SHA
+and preserve your local cache if you need to reproduce an experiment.
+
+### Limitations
+
+Alpaca account permissions and historical news coverage vary; the real API
+must be tested locally. Empty or failed complete retrieval raises an error.
+Zero daily news is not proof that no article existed. Historical news returned
+today is not a genuine point-in-time archive: revised headlines, stock tags,
+missing/deleted articles, and publication delays cannot be reconstructed.
+Using last-update time avoids knowingly backdating the returned text but
+does not eliminate all archive bias. Assume a signal is computed after the
+regular-session bar and assigned information are available; no orders are
+submitted. ProsusAI/FinBERT is distributed under CC BY-NC-SA 4.0; use this
+pipeline for noncommercial educational research and obey the data provider's
+terms. Classifier performance on toy headlines does not establish trading
+predictability; compare annual AUC/log loss and rank IC against V2 on common
+rows before considering a paper backtest.

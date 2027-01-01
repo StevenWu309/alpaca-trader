@@ -26,7 +26,7 @@ from modeling import (
     evaluate_model,
     prepare_model_data,
     chronological_split,
-    FEATURE_SETS
+    FEATURE_SETS, PRICE_FEATURE_SETS
 )
 
 
@@ -128,6 +128,14 @@ def main():
         "--regressors", nargs="+", choices=REGRESSOR_NAMES, default=None,
         help="Continuous models (default: Mean Baseline and Ridge)"
     )
+    parser.add_argument("--news", action="store_true",
+                        help="Compare V2 vs V5 with historical headline sentiment")
+    parser.add_argument("--refresh-news", action="store_true",
+                        help="Refresh raw historical news cache")
+    parser.add_argument("--news-model-revision", default=None,
+                        help="Pin the full FinBERT checkpoint commit SHA")
+    parser.add_argument("--news-batch-size", type=int, default=16,
+                        help="Number of headlines per inference batch")
     args = parser.parse_args()
     target_mode = args.target_experiments or args.continuous_experiments
     if target_mode and args.validation == "single":
@@ -142,10 +150,25 @@ def main():
         parser.error("Use --regressors, not --models, for continuous experiments")
     if args.regressors is not None and len(set(args.regressors)) != len(args.regressors):
         parser.error("Select each regressor at most once")
-    feature_set = args.feature_set or ("V2" if target_mode else "all")
-    versions = list(FEATURE_SETS) if feature_set == "all" else [feature_set]
+    use_news = args.news or args.feature_set == "V5"
+    if args.news and args.feature_set not in (None, "all", "V5"):
+        parser.error("--news requires V5 or all feature sets")
+    if not use_news and (args.refresh_news or args.news_model_revision or args.news_batch_size != 16):
+        parser.error("News options require --news or --feature-set V5")
+    if args.news_batch_size < 1:
+        parser.error("--news-batch-size must be positive")
+    if use_news:
+        if args.validation == "single":
+            parser.error("News experiments require walk-forward validation")
+        args.validation = "walk-forward"
+    if use_news and args.feature_set is None:
+        versions = ["V2", "V5"]
+    else:
+        feature_set = args.feature_set or ("V2" if target_mode else "all")
+        available = FEATURE_SETS if use_news else PRICE_FEATURE_SETS
+        versions = list(available) if feature_set == "all" else [feature_set]
     if args.models is None:
-        args.models = (["Baseline", "Logistic Regression"] if args.target_experiments
+        args.models = (["Baseline", "Logistic Regression"] if args.target_experiments or use_news
                        else list(MODEL_TRAINERS))
     if len(set(args.models)) != len(args.models):
         parser.error("Select each model at most once")
@@ -170,7 +193,7 @@ def main():
     # 2. Request and validate stocks and SPY exactly once each
     start = datetime(2020, 1, 1, tzinfo=timezone.utc)
     # Target research does not even request held-out 2025 daily bars.
-    end = datetime(2025 if target_mode else 2026, 1, 1,
+    end = datetime(2025 if target_mode or use_news else 2026, 1, 1,
                    tzinfo=timezone.utc)
 
     market_data = transform_data(get_stock_data(
@@ -179,6 +202,9 @@ def main():
     spy_data = transform_data(get_stock_data(
         ["SPY"], start, end, TimeFrame.Day, DataFeed.SIP
     ))
+
+    market_data = market_data[market_data["timestamp"] < end].copy()
+    spy_data = spy_data[spy_data["timestamp"] < end].copy()
 
     for name, data in [("Stocks", market_data), ("SPY", spy_data)]:
         report = validate_data(data)
@@ -204,6 +230,14 @@ def main():
     featured_data = add_market_features(featured_data, spy_data)
     featured_data = add_market_sensitivity_features(featured_data)
     featured_data = add_cross_sectional_features(featured_data)
+    if use_news:
+        from news_data import DEFAULT_NEWS_CACHE
+        from news_pipeline import add_historical_news
+        featured_data = add_historical_news(
+            featured_data, spy_data, client, API_KEY, SECRET_KEY, start, end,
+            DEFAULT_NEWS_CACHE, refresh=args.refresh_news,
+            revision=args.news_model_revision, batch_size=args.news_batch_size
+        )
     if args.continuous_experiments:
         objectives = ["return", "rank"] if args.objective in (None, "both") else [args.objective]
         results = run_continuous_experiments(
@@ -253,7 +287,8 @@ def main():
     # 4. Use the union of all predictors for a common eligible sample.
     # This makes V1–V4 comparisons meaningful, even if V3/V4 add NaNs.
     common_columns = list(dict.fromkeys(
-        col for columns in FEATURE_SETS.values() for col in columns
+        col for columns in (FEATURE_SETS if use_news else PRICE_FEATURE_SETS).values()
+        for col in columns
     ))
     model_data = prepare_model_data(labeled_data, common_columns)
     train_df, val_df, test_df = chronological_split(

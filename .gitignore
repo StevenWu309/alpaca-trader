@@ -13,3 +13,6 @@ __pycache__/
 
 # macOS
 .DS_Store
+
+# Local historical headlines and sentiment cache
+/data/news_cache/

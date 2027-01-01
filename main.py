@@ -14,7 +14,9 @@ from feature_engineering import (
 )
 from universe import get_stock_universe, sample_universe
 from validation import expanding_window_splits, summarize_walk_forward
-from target_engineering import TARGET_SPECS
+from target_engineering import TARGET_SPECS, DEFAULT_CONTINUOUS_TARGETS
+from continuous_modeling import REGRESSOR_NAMES
+from continuous_experiments import run_continuous_experiments, summarize_continuous
 from target_experiments import run_target_experiments, summarize_targets
 from modeling import (
     train_baseline,
@@ -105,20 +107,42 @@ def main():
         "--validation", choices=["single", "walk-forward"], default=None,
         help="2024-only (feature default) or annual folds (required for target experiments)"
     )
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--target-experiments", action="store_true",
         help="Compare future return labels using annual walk-forward validation"
     )
+    mode.add_argument(
+        "--continuous-experiments", action="store_true",
+        help="Compare return regression and cross-sectional rank regression"
+    )
     parser.add_argument(
         "--targets", nargs="+", choices=list(TARGET_SPECS), default=None,
-        help="Select target names for target experiments (default: all eight)"
+        help="Target names (classification: all ten; continuous: four next-open horizons)"
+    )
+    parser.add_argument(
+        "--objective", choices=["return", "rank", "both"], default=None,
+        help="Continuous learning objective (default: both)"
+    )
+    parser.add_argument(
+        "--regressors", nargs="+", choices=REGRESSOR_NAMES, default=None,
+        help="Continuous models (default: Mean Baseline and Ridge)"
     )
     args = parser.parse_args()
-    if args.target_experiments and args.validation == "single":
+    target_mode = args.target_experiments or args.continuous_experiments
+    if target_mode and args.validation == "single":
         parser.error("Target experiments require walk-forward validation")
-    if args.targets is not None and not args.target_experiments:
-        parser.error("--targets requires --target-experiments")
-    feature_set = args.feature_set or ("V2" if args.target_experiments else "all")
+    if args.targets is not None and not target_mode:
+        parser.error("--targets requires a target or continuous experiment")
+    if args.targets is not None and len(set(args.targets)) != len(args.targets):
+        parser.error("Select each target at most once")
+    if not args.continuous_experiments and (args.objective or args.regressors):
+        parser.error("--objective and --regressors require --continuous-experiments")
+    if args.continuous_experiments and args.models is not None:
+        parser.error("Use --regressors, not --models, for continuous experiments")
+    if args.regressors is not None and len(set(args.regressors)) != len(args.regressors):
+        parser.error("Select each regressor at most once")
+    feature_set = args.feature_set or ("V2" if target_mode else "all")
     versions = list(FEATURE_SETS) if feature_set == "all" else [feature_set]
     if args.models is None:
         args.models = (["Baseline", "Logistic Regression"] if args.target_experiments
@@ -146,7 +170,7 @@ def main():
     # 2. Request and validate stocks and SPY exactly once each
     start = datetime(2020, 1, 1, tzinfo=timezone.utc)
     # Target research does not even request held-out 2025 daily bars.
-    end = datetime(2025 if args.target_experiments else 2026, 1, 1,
+    end = datetime(2025 if target_mode else 2026, 1, 1,
                    tzinfo=timezone.utc)
 
     market_data = transform_data(get_stock_data(
@@ -180,6 +204,33 @@ def main():
     featured_data = add_market_features(featured_data, spy_data)
     featured_data = add_market_sensitivity_features(featured_data)
     featured_data = add_cross_sectional_features(featured_data)
+    if args.continuous_experiments:
+        objectives = ["return", "rank"] if args.objective in (None, "both") else [args.objective]
+        results = run_continuous_experiments(
+            featured_data, spy_data, args.targets or DEFAULT_CONTINUOUS_TARGETS,
+            versions, objectives, args.regressors or ["Mean Baseline", "Ridge"]
+        )
+        print("\nAnnual validation rank IC (NaN = undefined):")
+        print(results.pivot(
+            index=["target_name", "version", "objective", "model"],
+            columns="validation_year", values="mean_ic"
+        ).round(4).to_string())
+        summary = summarize_continuous(results)
+        id_columns = ["target_name", "version", "objective", "model"]
+        print("\nContinuous ranking summary (equal weight per valid year):")
+        ranking = summary[id_columns + [
+            "mean_ic", "worst_ic", "ic_folds", "ic_coverage",
+            "mean_momentum_ic", "mean_ic_gain_vs_momentum", "mean_spread"
+        ]].rename(columns={
+            "mean_momentum_ic": "mom_ic", "mean_ic_gain_vs_momentum": "ic_gain",
+            "mean_spread": "spread"
+        })
+        print(ranking.round(4).to_string(index=False))
+        print("\nContinuous error summary (returns and ranks have different units):")
+        print(summary[id_columns + [
+            "mean_mae", "mean_rmse", "mean_oos_r2", "mean_mae_gain", "mean_train_ic"
+        ]].round(4).to_string(index=False))
+        return
     if args.target_experiments:
         results = run_target_experiments(
             featured_data, spy_data, args.targets or list(TARGET_SPECS),

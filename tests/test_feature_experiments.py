@@ -7,7 +7,7 @@ from feature_engineering import (
     add_features, add_market_features, add_market_sensitivity_features,
     add_cross_sectional_features, add_targets, validate_session_coverage
 )
-from modeling import FEATURE_SETS, prepare_model_data, chronological_split
+from modeling import PRICE_FEATURE_SETS, prepare_model_data, chronological_split
 from main import run_experiments
 
 
@@ -81,10 +81,10 @@ class FeatureExperimentTests(unittest.TestCase):
     def test_row_counts_and_feature_sets(self):
         self.assertEqual(len(self.featured), len(self.stocks))
         self.assertEqual(
-            [len(columns) for columns in FEATURE_SETS.values()],
+            [len(columns) for columns in PRICE_FEATURE_SETS.values()],
             [10, 16, 20, 26]
         )
-        for columns in FEATURE_SETS.values():
+        for columns in PRICE_FEATURE_SETS.values():
             self.assertEqual(len(columns), len(set(columns)))
             self.assertTrue(set(columns).issubset(self.featured.columns))
             self.assertTrue(set(columns).isdisjoint(
@@ -115,7 +115,7 @@ class FeatureExperimentTests(unittest.TestCase):
     def test_common_sample_and_purged_splits(self):
         labeled = add_targets(self.featured)
         columns = list(dict.fromkeys(
-            col for feature_set in FEATURE_SETS.values() for col in feature_set
+            col for feature_set in PRICE_FEATURE_SETS.values() for col in feature_set
         ))
         data = prepare_model_data(labeled, columns)
         self.assertTrue(np.isfinite(data[columns].to_numpy()).all())
@@ -130,7 +130,7 @@ class FeatureExperimentTests(unittest.TestCase):
         self.assertTrue(test["timestamp"].min() >=
                         pd.Timestamp("2024-03-01", tz="UTC"))
         results = run_experiments(
-            train, val, list(FEATURE_SETS), ["Baseline", "Logistic Regression"]
+            train, val, list(PRICE_FEATURE_SETS), ["Baseline", "Logistic Regression"]
         )
         self.assertEqual(len(results), 8)
         self.assertTrue(np.isfinite(results["val_auc"]).all())

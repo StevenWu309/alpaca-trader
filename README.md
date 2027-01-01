@@ -364,6 +364,14 @@ that no news was published.
 python main.py --news-ablation
 ```
 
+The default ablation terminal output is compact: data coverage and summary
+metrics with the four versions side by side. For per-symbol diagnostics,
+annual tables, paired gains and the complete report, run
+```bash
+python main.py --news-ablation --verbose
+```
+Other research commands retain their existing output.
+
 This reuses the cached archive and FinBERT scores, and compares four feature
 sets with fixed Logistic Regression (direction) and Ridge (return and
 within-cohort rank) estimators, over the same 5- and 20-session next-open

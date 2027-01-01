@@ -64,7 +64,8 @@ def _cohort_frames(train, val, symbols, min_stocks):
 
 def run_news_ablation(featured, spy, targets=DEFAULT_TARGETS,
                       validation_years=DEFAULT_VALIDATION_YEARS,
-                      min_coverage=DEFAULT_COVERAGE, min_sessions=60, min_stocks=5):
+                      min_coverage=DEFAULT_COVERAGE, min_sessions=60, min_stocks=5,
+                      *, verbose=False):
     """Compare all features on matched rows; stratify by training-only coverage.
 
     Rank labels are relative to the current cohort, not the entire market.
@@ -79,6 +80,8 @@ def run_news_ablation(featured, spy, targets=DEFAULT_TARGETS,
     frames = build_target_frames(featured, spy, targets, columns)
     records = []
     for name, data in frames.items():
+        if not verbose:
+            print(f"Evaluating {name} ({len(data):,} common rows)...", flush=True)
         for year, train, val in expanding_window_splits(data, validation_years):
             # Eligibility uses observed feature sessions before the validation start,
             # independent of future labels and the validation coverage.
@@ -99,9 +102,10 @@ def run_news_ablation(featured, spy, targets=DEFAULT_TARGETS,
                             val_stocks=va["symbol"].nunique(),
                             train_coverage=tr["has_news"].mean(),
                             val_coverage=va["has_news"].mean())
-                print(f"{name} {year} {cohort}: {meta['train_stocks']} train stocks, "
-                      f"{meta['val_stocks']} val stocks, {len(tr):,}/{len(va):,} rows; "
-                      f"news coverage {meta['train_coverage']:.1%}/{meta['val_coverage']:.1%}", flush=True)
+                if verbose:
+                    print(f"{name} {year} {cohort}: {meta['train_stocks']} train stocks, "
+                          f"{meta['val_stocks']} val stocks, {len(tr):,}/{len(va):,} rows; "
+                          f"news coverage {meta['train_coverage']:.1%}/{meta['val_coverage']:.1%}", flush=True)
                 momentum = daily_rank_diagnostics(va, va["return_20d"], min_stocks)["ic"]
                 baseline = evaluate_model(train_baseline(tr, ABLATION_SETS["V2"]), va,
                                           ABLATION_SETS["V2"])
@@ -171,8 +175,11 @@ def summarize_ablation(results):
     return out, summary
 
 
-def print_ablation_report(results):
+def print_ablation_report(results, *, verbose=False):
     annual, summary = summarize_ablation(results)
+    if not verbose:
+        _print_compact(annual, summary)
+        return
     ids = ["target_name", "cohort", "version"]
     coverage = annual[["target_name", "cohort", "validation_year", "train_rows", "val_rows",
                        "train_stocks", "val_stocks", "train_coverage", "val_coverage"]].drop_duplicates()
@@ -195,3 +202,58 @@ def print_ablation_report(results):
         "mean_oos_r2", "mean_mae_gain", "mean_spread"
     ]].round(4).to_string(index=False))
     print("\nAll vs covered cohorts are different samples. Gains are descriptive, not significance tests.")
+
+
+def _print_compact(annual, summary):
+    """Pivot versions horizontally: one row per metric/horizon/cohort."""
+    cols = ["V2", "V6A", "V6B", "V5"]
+    coverage = annual.groupby(["target_name", "cohort"]).agg(
+        folds=("validation_year", "nunique"),
+        min_stocks=("val_stocks", "min"),
+        max_stocks=("val_stocks", "max"),
+        coverage=("val_coverage", "mean"),
+    ).reset_index()
+    coverage["stocks"] = coverage.apply(
+        lambda r: str(r.min_stocks) if r.min_stocks == r.max_stocks
+        else f"{r.min_stocks}-{r.max_stocks}", axis=1
+    )
+    coverage["coverage"] = coverage["coverage"].map(lambda x: f"{x:.1%}")
+    momentum = (annual.loc[(annual["objective"] == "rank") & (annual["version"] == "V2")]
+                .groupby(["target_name", "cohort"])["momentum_ic"].mean()
+                .rename("momentum_ic").reset_index())
+    coverage = coverage.merge(momentum, on=["target_name", "cohort"], validate="one_to_one")
+    coverage["target_name"] = coverage["target_name"].str.replace("next_open_", "", regex=False)
+    print("\nCohort summary (validation years equally weighted):")
+    print(coverage[["target_name", "cohort", "folds", "stocks", "coverage", "momentum_ic"]]
+          .rename(columns={"target_name": "target"}).to_string(index=False, float_format=lambda x: f"{x:.4f}"))
+    metrics = [
+        ("direction", "mean_auc", "AUC"),
+        ("direction", "log_loss_gain_vs_prior", "LogLoss gain"),
+        ("rank", "mean_ic", "Rank IC"),
+        ("return", "mean_ic", "Return IC"),
+        ("return", "mean_oos_r2", "Return R2"),
+        ("rank", "mean_oos_r2", "Rank R2"),
+    ]
+    for cohort in ("all", "covered"):
+        rows = []
+        for target in summary["target_name"].unique():
+            for obj, metric, label in metrics:
+                data = summary.loc[(summary["target_name"] == target)
+                                   & (summary["cohort"] == cohort)
+                                   & (summary["objective"] == obj)].set_index("version")
+                if data.empty:
+                    continue
+                values = data[metric].reindex(cols).to_dict()
+                rows.append({"target": target.replace("next_open_", ""), "metric": label, **values})
+        if not rows:
+            print(f"\n{cohort}: insufficient eligible folds.")
+            continue
+        print(f"\n{cohort.upper()} cohort — mean validation metrics:")
+        print(pd.DataFrame(rows).to_string(index=False, float_format=lambda x: f"{x:.4f}", na_rep="NA"))
+    missing_ic = summary.loc[(summary["objective"] != "direction")
+                             & (summary["ic_folds"] < summary["folds"])]
+    if not missing_ic.empty:
+        print(f"Warning: {len(missing_ic)} continuous summaries have undefined IC in some folds; use --verbose.")
+    print("\nAUC: 0.5 = no ranking skill. LogLoss gain/R2: positive beats baseline; IC: positive ranks better.")
+    print("V2=technical | V6A=activity | V6B=sentiment | V5=both.")
+    print("Compare versions within a cohort. Use --verbose for annual results and paired gains.")

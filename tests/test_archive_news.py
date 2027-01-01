@@ -77,6 +77,15 @@ class ArchiveTests(unittest.TestCase):
                 self.assertEqual(remote.call_count, 1)
             coverage = report_archive_coverage(a, ["AAA", "BBB"], "2023-01-01", "2024-01-01")
             self.assertEqual(coverage.loc["BBB", 2023], 0)
+            import io
+            from contextlib import redirect_stdout
+            with redirect_stdout(io.StringIO()) as out:
+                compact = report_archive_coverage(a, ["AAA", "BBB"],
+                                                  "2023-01-01", "2024-01-01", verbose=False)
+            pd.testing.assert_frame_equal(coverage, compact)
+            self.assertEqual(out.getvalue(), "")
+            with self.assertRaisesRegex(ValueError, "years"):
+                report_archive_coverage(a, ["AAA"], "2022-01-01", "2024-01-01", verbose=False)
             with self.assertRaisesRegex(ValueError, "years"):
                 report_archive_coverage(a, ["AAA"], "2022-01-01", "2024-01-01")
             with self.assertRaisesRegex(ValueError, "2020–2023"):

@@ -80,9 +80,22 @@ class NewsAblationTests(unittest.TestCase):
                     self.assertAlmostEqual(row[f"{metric}_gain_vs_v2"], 0)
         self.assertTrue((summary.folds == 3).all())
         with redirect_stdout(io.StringIO()) as out:
-            print_ablation_report(self.results)
+            print_ablation_report(self.results, verbose=True)
         self.assertIn("Classification ablation", out.getvalue())
         self.assertIn("Annual continuous rank IC", out.getvalue())
+
+    def test_compact_report(self):
+        with redirect_stdout(io.StringIO()) as out:
+            print_ablation_report(self.results)
+        compact = out.getvalue()
+        for s in ("Cohort summary", "ALL cohort", "COVERED cohort", "AUC",
+                  "Rank IC", "Return R2", "V6A", "V6B", "momentum_ic"):
+            self.assertIn(s, compact)
+        self.assertNotIn("Annual classification AUC", compact)
+        self.assertNotIn("train_rows", compact)
+        with redirect_stdout(io.StringIO()) as out:
+            print_ablation_report(self.results, verbose=True)
+        self.assertLess(len(compact.splitlines()), len(out.getvalue().splitlines()))
 
     def test_holdout_excluded(self):
         changed = self.data.copy()

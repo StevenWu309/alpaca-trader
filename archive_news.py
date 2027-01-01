@@ -152,7 +152,7 @@ def load_archive_news(symbols, start, end, cache_dir=DEFAULT_NEWS_CACHE,
     return articles
 
 
-def report_archive_coverage(articles, symbols, start, end):
+def report_archive_coverage(articles, symbols, start, end, *, verbose=True):
     """Inspect actual publication-day coverage before spending time on FinBERT."""
     if not articles:
         raise ValueError("No matching archive headlines")
@@ -163,10 +163,11 @@ def report_archive_coverage(articles, symbols, start, end):
     years = list(range(int(lo[:4]), int(hi[:4]) + (hi[5:] != "01-01")))
     coverage = pd.crosstab(data["symbol"], data["year"]).reindex(
         index=sorted(symbols), columns=years, fill_value=0)
-    print("\nArchive coverage (unique ticker-headlines by publication year):")
-    print(coverage.to_string())
-    print("Total per year:", coverage.sum().to_dict())
-    print("Tickers with news per year:", coverage.gt(0).sum().to_dict())
+    if verbose:
+        print("\nArchive coverage (unique ticker-headlines by publication year):")
+        print(coverage.to_string())
+        print("Total per year:", coverage.sum().to_dict())
+        print("Tickers with news per year:", coverage.gt(0).sum().to_dict())
     empty_years = coverage.columns[coverage.sum() == 0].tolist()
     if empty_years:
         raise ValueError(f"Archive has no requested headlines for years {empty_years}")

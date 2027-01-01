@@ -97,8 +97,8 @@ Instead of increasing model complexity, test whether a different prediction
 question has a more stable signal. Run:
 
 ```bash
-# Eight binary targets, V2, baseline + logistic regression, four annual folds
-# 64 fits (32 fast dummy fits and 32 logistic fits)
+# Ten binary targets, V2, baseline + logistic regression, four annual folds
+# 80 fits (40 fast dummy fits and 40 logistic fits)
 python main.py --target-experiments
 
 # Fast comparison or explicit models
@@ -118,6 +118,8 @@ All labels equal 1 if their return is strictly positive and 0 otherwise:
 | excess_20d | Current close | Twentieth later close | Stock minus SPY |
 | next_open_1d | Next open | Next close | Stock |
 | next_open_5d | Next open | Fifth later close | Stock |
+| next_open_10d | Next open | Tenth later close | Stock |
+| next_open_20d | Next open | Twentieth later close | Stock |
 
 Features are available only after the current session closes; close-to-close
 targets are research comparisons, not executable at the observed close. Next-open
@@ -140,5 +142,76 @@ target's own prior dummy model (positive gain is better), and the train/validati
 AUC gap. These are different prediction tasks, so a higher AUC does not establish
 higher investment returns. Longer-horizon labels overlap and stocks are correlated;
 annual metrics are descriptive, not independent observations or significance tests.
-Continuous-return regression, ranking targets, and transaction-cost-aware
-backtesting are deliberately left for a separate experiment.
+Transaction-cost-aware backtesting remains a separate experiment.
+
+## Continuous return and cross-sectional rank experiments
+
+```bash
+# Four next-open horizons, V2, two learning objectives, two regressors,
+# four years: 64 fits (32 fast dummy fits and 32 Ridge fits)
+python main.py --continuous-experiments
+
+# Compare the longer executable-timing horizons
+python main.py --continuous-experiments --targets next_open_10d next_open_20d
+
+# Include nonlinear learners (may take several minutes)
+python main.py --continuous-experiments --regressors "Mean Baseline" Ridge XGBoost "Neural Network"
+
+# One objective or feature version; cross-sectional features may help rank prediction
+python main.py --continuous-experiments --objective rank --feature-set V4
+```
+
+At the completed close of session t, features are available. The default
+targets represent next-session open to the close 1, 5, 10 or 20 sessions after
+t. The continuous mode also accepts the other labels listed above via
+`--targets`; close-to-close labels are research comparisons only.
+
+Two supervised objectives use identical feature rows, stock/date cohorts,
+and annual expanding-window folds:
+
+- **return**: predict the continuous realized price return (decimal units).
+- **rank**: predict the normalized within-date rank of the realized return,
+  from 0 (worst) to 1 (best). Ties receive an average rank. At least five
+  eligible stocks per date are required, for both objectives. This is
+  percentile regression, not a pairwise or listwise learning-to-rank model.
+
+Mean Baseline predicts the training target mean. Ridge standardizes
+predictors using training data only. XGBoost uses shallow regularized trees;
+the small neural network scales both predictors and the target from training
+data only. All are refitted in each fold. Hyperparameters are initial fixed
+choices, not optimized. No random validation split is used.
+
+### Evaluating continuous predictions
+
+- MAE, RMSE, and MAE gain over prediction of the training target mean. Compare
+  errors only within the same target and objective (rank and return units differ).
+- Out-of-sample R² = 1 − squared prediction error / squared error of the
+  training-mean predictor, both measured on validation rows. Negative means
+  worse than that baseline. The reported summary averages annual R² values.
+- Daily Spearman information coefficient (IC): correlate prediction ranks
+  with realized stock return ranks on each signal date, then average dates
+  within each year. Both objectives are evaluated against realized returns.
+  Constant predictions or constant outcomes give undefined IC (NaN), not zero.
+  `ic_coverage` reports the fraction of eligible dates with defined IC and
+  `ic_folds` reports how many annual means are defined.
+- Compare IC to a simple past-20-session return momentum ranking. `mom_ic`
+  is that benchmark's mean IC; `ic_gain` averages the daily difference on
+  dates where both scores are defined, then weights annual means equally.
+- `spread`: mean realized return difference between the top and bottom
+  predicted percentile buckets (score percentile ≥ 0.8 and ≤ 0.2).
+  Ties can change bucket sizes; dates without both buckets are excluded.
+  This is a descriptive ranking diagnostic, not an executed long-short
+  portfolio or compounded return.
+
+The continuous mode requests no 2025 market bars and uses only 2020–2024
+development data. All selected targets use shared eligible observations and
+the longest selected horizon's boundary purges. The 2025 holdout is reserved
+for final evaluation; no orders are submitted. Data still omit delisting
+outcomes without known future bars, so ranking eligibility depends on observed
+future coverage, not an operationally known future universe. This can bias
+rank statistics. The 2020 universe is fixed rather than dynamically rebalanced.
+Price returns exclude dividends. Multiple overlapping multi-day labels and
+same-date correlations make the metrics descriptive, and repeated selection
+using these years may overfit. A realistic backtest requires an executable
+portfolio ruleset, turnover/transaction costs, capital constraints, and
+point-in-time universe checks; none of the IC or spread results prove profit.

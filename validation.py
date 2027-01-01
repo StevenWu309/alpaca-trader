@@ -1,4 +1,4 @@
-"""Expanding-window validation for daily financial classification."""
+"""Expanding-window validation for daily financial ML."""
 
 import pandas as pd
 
@@ -8,7 +8,8 @@ HOLDOUT_START = "2025-01-01"
 
 
 def expanding_window_splits(
-    df, validation_years=DEFAULT_VALIDATION_YEARS, holdout_start=HOLDOUT_START
+    df, validation_years=DEFAULT_VALIDATION_YEARS, holdout_start=HOLDOUT_START,
+    *, require_binary=True
 ):
     """
     Yield (year, train_df, val_df) with an expanding training window
@@ -16,6 +17,7 @@ def expanding_window_splits(
 
     Purge observations whose target date crosses either split boundary.
     The held-out period cannot appear in a validation or training fold.
+    Set require_binary=False for continuous targets.
     """
     years = tuple(validation_years)
     if not years or years != tuple(sorted(set(years))):
@@ -49,7 +51,7 @@ def expanding_window_splits(
             raise ValueError(f"Empty training or validation set for {year}")
 
         for name, frame in [("training", train), ("validation", val)]:
-            if frame["target"].nunique() != 2:
+            if require_binary and frame["target"].nunique() != 2:
                 raise ValueError(f"Fold {year}: {name} needs both target classes")
 
         yield year, train, val

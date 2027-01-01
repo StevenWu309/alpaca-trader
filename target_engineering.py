@@ -22,7 +22,13 @@ TARGET_SPECS = {
     "excess_20d": TargetSpec(20, "excess"),
     "next_open_1d": TargetSpec(1, "next_open"),
     "next_open_5d": TargetSpec(5, "next_open"),
+    "next_open_10d": TargetSpec(10, "next_open"),
+    "next_open_20d": TargetSpec(20, "next_open"),
 }
+
+DEFAULT_CONTINUOUS_TARGETS = (
+    "next_open_1d", "next_open_5d", "next_open_10d", "next_open_20d"
+)
 
 
 def build_target_frames(featured_df, spy_df, names, feature_columns,

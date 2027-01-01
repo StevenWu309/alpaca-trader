@@ -105,10 +105,10 @@ class TargetExperimentTests(unittest.TestCase):
             self.stocks, self.spy, list(TARGET_SPECS),
             ["V2"], ["Baseline", "Logistic Regression"], run_experiments
         )
-        self.assertEqual(len(results), 64)
+        self.assertEqual(len(results), len(TARGET_SPECS) * 4 * 2)
         self.assertTrue((results.groupby("validation_year")["validation_rows"].nunique() == 1).all())
         summary = summarize_targets(results)
-        self.assertEqual(len(summary), 16)
+        self.assertEqual(len(summary), len(TARGET_SPECS) * 2)
         self.assertTrue((summary["folds"] == 4).all())
         baseline = summary.query("model == 'Baseline'")
         np.testing.assert_allclose(baseline["mean_auc"], .5)

@@ -56,3 +56,4 @@ tzdata==2026.6
 urllib3==2.8.1
 websockets==17.4
 xgboost==3.2.0
+pyarrow>=19,<26

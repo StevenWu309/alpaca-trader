@@ -13,7 +13,7 @@ from feature_engineering import (
     validate_session_coverage
 )
 from universe import get_stock_universe, sample_universe
-from validation import expanding_window_splits, summarize_walk_forward
+from validation import expanding_window_splits, summarize_walk_forward, DEFAULT_VALIDATION_YEARS
 from target_engineering import TARGET_SPECS, DEFAULT_CONTINUOUS_TARGETS
 from continuous_modeling import REGRESSOR_NAMES
 from continuous_experiments import run_continuous_experiments, summarize_continuous
@@ -74,11 +74,11 @@ def run_experiments(train_df, val_df, versions, model_names):
     return pd.DataFrame(results)
 
 
-def run_walk_forward(model_data, versions, model_names):
+def run_walk_forward(model_data, versions, model_names, validation_years=DEFAULT_VALIDATION_YEARS):
     """Fit fresh models for each annual fold; never evaluate the holdout."""
     results = []
 
-    for year, train_df, val_df in expanding_window_splits(model_data):
+    for year, train_df, val_df in expanding_window_splits(model_data, validation_years):
         print(f"\nValidation year {year}: "
               f"{len(train_df):,} train, {len(val_df):,} validation", flush=True)
         fold_results = run_experiments(train_df, val_df, versions, model_names)
@@ -130,6 +130,10 @@ def main():
     )
     parser.add_argument("--news", action="store_true",
                         help="Compare V2 vs V5 with historical headline sentiment")
+    parser.add_argument("--news-source", choices=["fnspid", "alpaca"], default=None,
+                        help="Historical headline source (default: fnspid archive)")
+    parser.add_argument("--news-archive-path", default=None,
+                        help="Use a local CSV/Parquet file or directory instead of downloading FNSPID")
     parser.add_argument("--refresh-news", action="store_true",
                         help="Refresh raw historical news cache")
     parser.add_argument("--news-model-revision", default=None,
@@ -153,8 +157,17 @@ def main():
     use_news = args.news or args.feature_set == "V5"
     if args.news and args.feature_set not in (None, "all", "V5"):
         parser.error("--news requires V5 or all feature sets")
-    if not use_news and (args.refresh_news or args.news_model_revision or args.news_batch_size != 16):
+    if not use_news and (args.refresh_news or args.news_model_revision or args.news_batch_size != 16
+                         or args.news_source or args.news_archive_path):
         parser.error("News options require --news or --feature-set V5")
+    news_source = args.news_source or "fnspid"
+    if args.news_archive_path and news_source != "fnspid":
+        parser.error("--news-archive-path requires FNSPID archive mode")
+    archive_mode = use_news and news_source == "fnspid"
+    validation_years = DEFAULT_VALIDATION_YEARS
+    if archive_mode:
+        from archive_news import ARCHIVE_VALIDATION_YEARS
+        validation_years = ARCHIVE_VALIDATION_YEARS
     if args.news_batch_size < 1:
         parser.error("--news-batch-size must be positive")
     if use_news:
@@ -193,8 +206,12 @@ def main():
     # 2. Request and validate stocks and SPY exactly once each
     start = datetime(2020, 1, 1, tzinfo=timezone.utc)
     # Target research does not even request held-out 2025 daily bars.
-    end = datetime(2025 if target_mode or use_news else 2026, 1, 1,
+    end = datetime(2024 if archive_mode else (2025 if target_mode or use_news else 2026), 1, 1,
                    tzinfo=timezone.utc)
+
+    print(f"Research interval: {start.date()} to {end.date()} (exclusive)")
+    if use_news:
+        print(f"Headline source: {news_source}; validation years: {validation_years}")
 
     market_data = transform_data(get_stock_data(
         sample_symbols, start, end, TimeFrame.Day, DataFeed.SIP
@@ -236,13 +253,15 @@ def main():
         featured_data = add_historical_news(
             featured_data, spy_data, client, API_KEY, SECRET_KEY, start, end,
             DEFAULT_NEWS_CACHE, refresh=args.refresh_news,
-            revision=args.news_model_revision, batch_size=args.news_batch_size
+            revision=args.news_model_revision, batch_size=args.news_batch_size,
+            source=news_source, archive_path=args.news_archive_path
         )
     if args.continuous_experiments:
         objectives = ["return", "rank"] if args.objective in (None, "both") else [args.objective]
         results = run_continuous_experiments(
             featured_data, spy_data, args.targets or DEFAULT_CONTINUOUS_TARGETS,
-            versions, objectives, args.regressors or ["Mean Baseline", "Ridge"]
+            versions, objectives, args.regressors or ["Mean Baseline", "Ridge"],
+            validation_years=validation_years
         )
         print("\nAnnual validation rank IC (NaN = undefined):")
         print(results.pivot(
@@ -268,7 +287,7 @@ def main():
     if args.target_experiments:
         results = run_target_experiments(
             featured_data, spy_data, args.targets or list(TARGET_SPECS),
-            versions, args.models, run_experiments
+            versions, args.models, run_experiments, validation_years=validation_years
         )
         print("\nAnnual target validation ROC-AUC:")
         print(results.pivot(
@@ -291,6 +310,18 @@ def main():
         for col in columns
     ))
     model_data = prepare_model_data(labeled_data, common_columns)
+    if args.validation == "walk-forward":
+        print("Common modeling dataset:", model_data.shape)
+        diagnostics = run_walk_forward(model_data, versions, args.models, validation_years)
+        print("\nAnnual validation ROC-AUC:")
+        print(diagnostics.pivot(
+            index=["version", "model"],
+            columns="validation_year", values="val_auc"
+        ).round(4).to_string())
+        print("\nWalk-forward summary (equal weight per year):")
+        print(summarize_walk_forward(diagnostics).round(4).to_string(index=False))
+        return
+
     train_df, val_df, test_df = chronological_split(
         model_data, validation_start="2024-01-01", test_start="2025-01-01"
     )
@@ -304,17 +335,6 @@ def main():
     print("Purged:", len(model_data) - len(train_df) - len(val_df) - len(test_df))
 
     # 5. Compare models; keep 2025 untouched for final evaluation
-    if args.validation == "walk-forward":
-        diagnostics = run_walk_forward(model_data, versions, args.models)
-        print("\nAnnual validation ROC-AUC:")
-        print(diagnostics.pivot(
-            index=["version", "model"],
-            columns="validation_year", values="val_auc"
-        ).round(4).to_string())
-        print("\nWalk-forward summary (equal weight per year):")
-        print(summarize_walk_forward(diagnostics).round(4).to_string(index=False))
-        return
-
     diagnostics = run_experiments(train_df, val_df, versions, args.models)
     print("\nModel Diagnostics:")
     print(diagnostics.round(4).to_string(index=False))

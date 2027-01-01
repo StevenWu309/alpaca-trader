@@ -352,3 +352,56 @@ FinBERT weights are distributed under CC BY-NC-SA 4.0, so this project
 uses them for noncommercial educational research. Actual historical
 coverage and model inference must be checked locally; unit tests use
 synthetic fixtures and fake providers, not historical performance.
+
+## V6: News activity vs sentiment (matched ablation)
+
+The first FNSPID run showed only 33.89% daily stock-session news coverage,
+including entire missing ticker-years (e.g. AAPL in 2021). V5 did not
+demonstrate a clear gain over V2. Do not interpret absent records as proof
+that no news was published.
+
+```bash
+python main.py --news-ablation
+```
+
+This reuses the cached archive and FinBERT scores, and compares four feature
+sets with fixed Logistic Regression (direction) and Ridge (return and
+within-cohort rank) estimators, over the same 5- and 20-session next-open
+targets and annual folds. No additional downloads or scores are expected
+when the existing archive and same checkpoint are cached.
+
+| Version | Inputs | Predictors |
+|---|---|---:|
+| V2 | Technical / market relative | 16 |
+| V6A | V2 + news counts (1/5/20 sessions), relative news volume, has_news | 21 |
+| V6B | V2 + six sentiment scores, changes, ratios, dispersion | 22 |
+| V5 | V2 + all eleven news predictors | 27 |
+
+All variants use identical eligible rows within each target/year/cohort;
+the longest selected horizon determines common label eligibility. The
+sentiment-only representation still encodes missing news as zero sentiment,
+so activity and linguistic information are not perfectly separable.
+
+Each fold is evaluated twice: all available sampled stocks, and a coverage
+cohort selected **only** using observed feature sessions before that
+validation year begins. The latter requires at least 60 earlier sessions
+and news on at least 20% of those sessions; the threshold is set before
+examining validation and is not tuned automatically. The cohort remains
+fixed during validation; the reported validation coverage is diagnostic,
+never used for eligibility. Dates require at least five stocks; if the
+covered cohort has insufficient data, the fold is explicitly skipped.
+Rank labels are recomputed within each cohort. Archive coverage is not proof
+of completeness and different cohorts are not comparable as causal effects.
+
+```bash
+python main.py --news-ablation --coverage-min 0.20 --targets next_open_5d next_open_20d
+```
+
+Interpret paired annual AUC/log-loss/IC gains versus V2 on the same cohort;
+positive gains mean improvement. IC gains pair only dates where both the
+variant and V2 have defined IC. The report also shows log-loss gain over
+the training prior, out-of-sample R2, MAE gain, IC gain over historical
+momentum and descriptive spread before trading costs. Annual results are
+descriptive, not statistical significance tests. IC is undefined if scores
+are constant; missing folds must not be read as zero. No trade signals,
+orders, or 2025 holdout evaluation are produced.

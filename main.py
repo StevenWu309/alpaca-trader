@@ -116,6 +116,10 @@ def main():
         "--continuous-experiments", action="store_true",
         help="Compare return regression and cross-sectional rank regression"
     )
+    mode.add_argument("--news-ablation", action="store_true",
+                      help="Compare news activity and sentiment on matched annual cohorts")
+    parser.add_argument("--coverage-min", type=float, default=None,
+                        help="Minimum past-session news fraction for ablation cohort (default .20)")
     parser.add_argument(
         "--targets", nargs="+", choices=list(TARGET_SPECS), default=None,
         help="Target names (classification: all ten; continuous: four next-open horizons)"
@@ -141,7 +145,7 @@ def main():
     parser.add_argument("--news-batch-size", type=int, default=16,
                         help="Number of headlines per inference batch")
     args = parser.parse_args()
-    target_mode = args.target_experiments or args.continuous_experiments
+    target_mode = args.target_experiments or args.continuous_experiments or args.news_ablation
     if target_mode and args.validation == "single":
         parser.error("Target experiments require walk-forward validation")
     if args.targets is not None and not target_mode:
@@ -154,7 +158,11 @@ def main():
         parser.error("Use --regressors, not --models, for continuous experiments")
     if args.regressors is not None and len(set(args.regressors)) != len(args.regressors):
         parser.error("Select each regressor at most once")
-    use_news = args.news or args.feature_set == "V5"
+    if args.coverage_min is not None and (not args.news_ablation or not 0 < args.coverage_min <= 1):
+        parser.error("--coverage-min requires --news-ablation and a fraction in (0, 1]")
+    if args.news_ablation and (args.feature_set is not None or args.models is not None):
+        parser.error("News ablation fixes feature sets and estimator types for matched comparisons")
+    use_news = args.news or args.feature_set == "V5" or args.news_ablation
     if args.news and args.feature_set not in (None, "all", "V5"):
         parser.error("--news requires V5 or all feature sets")
     if not use_news and (args.refresh_news or args.news_model_revision or args.news_batch_size != 16
@@ -256,6 +264,15 @@ def main():
             revision=args.news_model_revision, batch_size=args.news_batch_size,
             source=news_source, archive_path=args.news_archive_path
         )
+    if args.news_ablation:
+        from news_ablation import run_news_ablation, print_ablation_report, DEFAULT_TARGETS, DEFAULT_COVERAGE
+        results = run_news_ablation(
+            featured_data, spy_data, args.targets or DEFAULT_TARGETS,
+            validation_years=validation_years,
+            min_coverage=args.coverage_min if args.coverage_min is not None else DEFAULT_COVERAGE
+        )
+        print_ablation_report(results)
+        return
     if args.continuous_experiments:
         objectives = ["return", "rank"] if args.objective in (None, "both") else [args.objective]
         results = run_continuous_experiments(
